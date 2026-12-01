@@ -1,0 +1,805 @@
+// Gemini Bridge 侧栏主控逻辑（Firefox sidebar_action 与 Chrome/Edge sidePanel 通用）
+
+import {
+  IS_EXTENSION,
+  decideApproval,
+  getDashboard,
+  getPreviewScenario,
+  getPreviewScenarios,
+  listActivity,
+  listApprovals,
+  saveProjectPolicy,
+  setPreviewScenario,
+} from "./client.js";
+import {
+  formatRemaining,
+  renderActivityPanel,
+  renderApprovalsPanel,
+  renderOverviewPanel,
+  renderPermissionsPanel,
+} from "./renderers.js";
+
+const $ = (id) => document.getElementById(id);
+
+const TABS = ["approvals", "permissions", "overview", "activity"];
+const THEME_CYCLE = ["auto", "light", "dark"];
+const THEME_LABELS = { auto: "自动", light: "浅色", dark: "深色" };
+
+const state = {
+  activeTab: "approvals",
+  theme: "auto",
+  loading: false,
+  transportError: null,
+  transportCode: null,
+  dashboard: null,
+
+  approvals: [],
+  approvalsUnsupported: false,
+  approvalsError: null,
+  approvalFilter: "pending",
+  decidingIds: new Set(),
+
+  activities: [],
+  activityNextCursor: null,
+  activityUnsupported: false,
+  activityError: null,
+  loadingMoreActivity: false,
+  expandedActivityIds: new Set(),
+
+  selectedConnectionId: "",
+  selectedProjectId: "",
+  moreSettingsOpen: false,
+  riskConfirm: null,
+  policyDraft: null,
+  policyBaseline: null,
+  policyRevision: 0,
+  policyDirty: false,
+  policySaveState: "idle",
+  policySaveMessage: "",
+  policySaveCode: null,
+};
+
+let pollTimer = null;
+let liveSyncTimer = null;
+let countdownTimer = null;
+let toastTimer = null;
+
+function showToast(message, tone = "info") {
+  const toast = $("toast");
+  toast.textContent = message;
+  toast.dataset.tone = tone;
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.hidden = true;
+  }, 3200);
+}
+
+function applyTheme(theme) {
+  state.theme = theme;
+  if (theme === "auto") {
+    document.documentElement.removeAttribute("data-theme");
+  } else {
+    document.documentElement.setAttribute("data-theme", theme);
+  }
+  const label = THEME_LABELS[theme] ?? "自动";
+  const btn = $("theme-toggle");
+  if (btn) {
+    btn.title = `切换深浅色主题（当前：${label}）`;
+    btn.setAttribute("aria-label", `切换深浅色主题，当前${label}`);
+  }
+  const icon = $("theme-icon");
+  if (icon) {
+    icon.replaceChildren();
+    const ns = "http://www.w3.org/2000/svg";
+    const add = (tag, attrs) => {
+      const node = document.createElementNS(ns, tag);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+      icon.append(node);
+    };
+    if (theme === "dark") {
+      add("path", { d: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" });
+    } else if (theme === "light") {
+      add("circle", { cx: "12", cy: "12", r: "4" });
+      add("path", {
+        d: "M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41",
+      });
+    } else {
+      add("circle", { cx: "12", cy: "12", r: "8" });
+      add("path", { d: "M12 4a8 8 0 0 1 0 16Z", fill: "currentColor", stroke: "none" });
+    }
+  }
+  try {
+    localStorage.setItem("gemini_bridge_theme", theme);
+  } catch {}
+}
+
+function defaultPolicy(connectionId, project, installedPlugins = []) {
+  const tasks = {};
+  for (const name of project?.tasks ?? []) {
+    tasks[name] = "deny";
+  }
+  const plugins = {};
+  for (const pl of installedPlugins) {
+    if (pl?.permissionKey) plugins[pl.permissionKey] = "deny";
+  }
+  return {
+    connectionId,
+    read: "deny",
+    write: "deny",
+    delete: "deny",
+    push: "deny",
+    power: "deny",
+    tasks,
+    plugins,
+  };
+}
+
+function normalizePolicy(raw, connectionId, project, installedPlugins = []) {
+  const base = defaultPolicy(connectionId, project, installedPlugins);
+  if (!raw) return base;
+  const pick = (v) => (v === "allow" || v === "ask" || v === "deny" ? v : "deny");
+  const allowedTasks = new Set(project?.tasks ?? []);
+  const tasks = { ...base.tasks };
+  if (raw.tasks && typeof raw.tasks === "object") {
+    for (const [k, v] of Object.entries(raw.tasks)) {
+      if (allowedTasks.has(k)) tasks[k] = pick(v);
+    }
+  }
+  const allowedPlugins = new Set(installedPlugins.map((pl) => pl?.permissionKey).filter(Boolean));
+  const plugins = { ...base.plugins };
+  if (raw.plugins && typeof raw.plugins === "object") {
+    for (const [k, v] of Object.entries(raw.plugins)) {
+      if (allowedPlugins.has(k)) plugins[k] = pick(v);
+    }
+  }
+  return {
+    connectionId: raw.connectionId || connectionId,
+    read: pick(raw.read),
+    write: pick(raw.write),
+    delete: pick(raw.delete),
+    push: pick(raw.push),
+    power: pick(raw.power),
+    tasks,
+    plugins,
+  };
+}
+
+function syncPolicySelection(forceResetDraft = false) {
+  const dash = state.dashboard;
+  if (!dash) return;
+  const installedPlugins = Array.isArray(dash.plugins) ? dash.plugins : [];
+
+  if (dash.connections.length === 0) {
+    state.selectedConnectionId = dash.enforcement === "active" ? "" : "preview";
+  } else if (!dash.connections.some((c) => c.id === state.selectedConnectionId)) {
+    state.selectedConnectionId = dash.connections[0].id;
+  }
+
+  if (dash.projects.length === 0) {
+    state.selectedProjectId = "";
+    state.policyDraft = null;
+    state.policyBaseline = null;
+    state.policyRevision = 0;
+    state.policyDirty = false;
+    return;
+  }
+
+  if (!dash.projects.some((p) => p.id === state.selectedProjectId)) {
+    const defProj = dash.projects.find((p) => p.isDefault) ?? dash.projects[0];
+    state.selectedProjectId = defProj.id;
+  }
+
+  const project = dash.projects.find((p) => p.id === state.selectedProjectId);
+  const matched = dash.policies.find(
+    (entry) =>
+      entry.projectId === state.selectedProjectId &&
+      entry.policy?.connectionId === state.selectedConnectionId
+  );
+
+  const serverPolicy = normalizePolicy(matched?.policy, state.selectedConnectionId, project, installedPlugins);
+  const serverRevision = matched?.revision ?? 0;
+
+  if (forceResetDraft || !state.policyDirty || !state.policyDraft) {
+    state.policyBaseline = JSON.stringify(serverPolicy);
+    state.policyDraft = JSON.parse(state.policyBaseline);
+    state.policyRevision = serverRevision;
+    state.policyDirty = false;
+    if (state.policySaveState === "error") {
+      state.policySaveState = "idle";
+      state.policySaveMessage = "";
+      state.policySaveCode = null;
+    }
+  }
+}
+
+function updateDirtyFlag() {
+  state.policyDirty = JSON.stringify(state.policyDraft) !== state.policyBaseline;
+}
+
+function updateHeaderAndBanners() {
+  const pill = $("service-pill");
+  const label = $("service-label");
+  const banner = $("global-banner");
+  const callout = $("pending-callout");
+  const badge = $("badge-approvals");
+
+  if (state.transportError) {
+    pill.dataset.state = "error";
+    label.textContent = "未连接";
+    banner.hidden = true;
+    callout.hidden = true;
+    badge.hidden = true;
+    return;
+  }
+
+  if (!state.dashboard) {
+    pill.dataset.state = "loading";
+    label.textContent = "检测中";
+    banner.hidden = true;
+    callout.hidden = true;
+    badge.hidden = true;
+    return;
+  }
+
+  const ready = state.dashboard.service?.state === "ready";
+  pill.dataset.state = ready ? "ready" : "offline";
+  label.textContent = ready ? "在线" : "离线";
+
+  if (!ready) {
+    banner.hidden = true;
+  } else if (state.dashboard.enforcement === "not_installed") {
+    banner.dataset.tone = "warn";
+    banner.textContent = "本机权限拦截尚未接入，当前仅只读展示。";
+    banner.hidden = false;
+  } else {
+    banner.hidden = true;
+  }
+
+  const livePending = state.approvalsUnsupported
+    ? state.dashboard.pendingCount
+    : state.approvals.filter((x) => x.status === "pending").length;
+  const liveRunning = state.approvals.filter((x) => x.status === "running").length;
+
+  if (livePending > 0) {
+    badge.textContent = String(livePending);
+    badge.hidden = false;
+  } else {
+    badge.hidden = true;
+  }
+
+  if (livePending > 0 && state.activeTab !== "approvals") {
+    $("pending-callout-text").textContent = `有 ${livePending} 项操作正在等待本机确认`;
+    callout.hidden = false;
+  } else if (liveRunning > 0 && state.activeTab !== "approvals") {
+    $("pending-callout-text").textContent = `有 ${liveRunning} 项已放行操作正在执行中`;
+    callout.hidden = false;
+  } else {
+    callout.hidden = true;
+  }
+}
+
+function setActiveTab(tabName, moveFocus = false) {
+  if (!TABS.includes(tabName)) return;
+  const prevTab = state.activeTab;
+  state.activeTab = tabName;
+  if (prevTab !== tabName && (prevTab === "permissions" || tabName === "permissions")) {
+    state.moreSettingsOpen = false;
+    state.riskConfirm = null;
+  }
+  for (const name of TABS) {
+    const btn = $(`tab-${name}`);
+    const panel = $(`panel-${name}`);
+    const active = name === tabName;
+    btn.setAttribute("aria-selected", String(active));
+    btn.tabIndex = active ? 0 : -1;
+    panel.hidden = !active;
+    if (active && moveFocus) btn.focus();
+  }
+  if (tabName === "permissions") {
+    renderPermissionsPanel($("panel-permissions"), state, handlers);
+  }
+  updateHeaderAndBanners();
+}
+
+function ensureRunningPoll() {
+  const hasRunning = state.approvals.some((item) => item.status === "running");
+  if (hasRunning && !pollTimer) {
+    pollTimer = setInterval(async () => {
+      try {
+        const [appRes, actRes, dash] = await Promise.all([
+          listApprovals(),
+          listActivity(null),
+          getDashboard(),
+        ]);
+        state.dashboard = dash;
+        state.approvals = appRes.items;
+        state.approvalsUnsupported = Boolean(appRes.unsupported);
+        state.activities = actRes.items;
+        state.activityNextCursor = actRes.nextCursor;
+        state.activityUnsupported = Boolean(actRes.unsupported);
+        syncPolicySelection(false);
+        renderAll();
+        if (!state.approvals.some((item) => item.status === "running")) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+      } catch {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    }, 1200);
+  } else if (!hasRunning && pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
+function startCountdownTicker() {
+  if (countdownTimer) return;
+  countdownTimer = setInterval(() => {
+    const nodes = document.querySelectorAll("[data-countdown-for]");
+    for (const node of nodes) {
+      const expiresAt = node.getAttribute("data-expires-at");
+      if (expiresAt) node.textContent = formatRemaining(expiresAt);
+    }
+  }, 1000);
+}
+
+const handlers = {
+  onFilterApprovals(filter) {
+    state.approvalFilter = filter;
+    renderApprovalsPanel($("panel-approvals"), state, handlers);
+  },
+
+  async onDecideApproval(id, decision) {
+    if (state.decidingIds.has(id)) return;
+    state.decidingIds.add(id);
+    renderApprovalsPanel($("panel-approvals"), state, handlers);
+    try {
+      const updated = await decideApproval(id, decision);
+      const idx = state.approvals.findIndex((item) => item.id === id);
+      if (idx >= 0 && updated) state.approvals[idx] = updated;
+
+      const [dash, appRes, actRes] = await Promise.all([
+        getDashboard(),
+        listApprovals().catch((err) => ({ items: state.approvals, error: err })),
+        listActivity(null).catch((err) => ({ items: state.activities, nextCursor: state.activityNextCursor, error: err })),
+      ]);
+      state.dashboard = dash;
+      if (Array.isArray(appRes.items)) state.approvals = appRes.items;
+      state.activities = actRes.items ?? [];
+      state.activityNextCursor = actRes.nextCursor ?? null;
+      syncPolicySelection(decision === "allow_all");
+      renderAll();
+      ensureRunningPoll();
+    } catch (error) {
+      if (error?.code === "already_decided" || error?.code === "revision_conflict") {
+        showToast(error?.message || "该审批或项目权限已更新，正在刷新最新状态", "error");
+        await refreshAll(false);
+      } else {
+        showToast(error?.message || "提交审批决议失败", "error");
+      }
+    } finally {
+      state.decidingIds.delete(id);
+      renderApprovalsPanel($("panel-approvals"), state, handlers);
+    }
+  },
+
+  onSelectConnection(connectionId) {
+    state.selectedConnectionId = connectionId;
+    state.riskConfirm = null;
+    state.policySaveState = "idle";
+    state.policySaveMessage = "";
+    state.policySaveCode = null;
+    syncPolicySelection(true);
+    renderPermissionsPanel($("panel-permissions"), state, handlers);
+    renderOverviewPanel($("panel-overview"), state, handlers);
+  },
+
+  onSelectProject(projectId) {
+    state.selectedProjectId = projectId;
+    state.riskConfirm = null;
+    state.policySaveState = "idle";
+    state.policySaveMessage = "";
+    state.policySaveCode = null;
+    syncPolicySelection(true);
+    renderPermissionsPanel($("panel-permissions"), state, handlers);
+  },
+
+  onOpenProjectPermissions(projectId) {
+    state.selectedProjectId = projectId;
+    state.moreSettingsOpen = false;
+    state.riskConfirm = null;
+    state.policySaveState = "idle";
+    state.policySaveMessage = "";
+    state.policySaveCode = null;
+    syncPolicySelection(true);
+    setActiveTab("permissions");
+    renderPermissionsPanel($("panel-permissions"), state, handlers);
+  },
+
+  onChangePolicyField(field, value, refocus) {
+    if (!state.policyDraft) return;
+    state.policyDraft[field] = value;
+    state.policySaveState = "idle";
+    state.policySaveCode = null;
+    updateDirtyFlag();
+    renderPermissionsPanel($("panel-permissions"), state, handlers);
+    if (refocus) focusCheckedRadio(field);
+  },
+
+  onChangeTaskPolicy(taskName, value, refocus) {
+    if (!state.policyDraft) return;
+    state.policyDraft.tasks = { ...(state.policyDraft.tasks ?? {}), [taskName]: value };
+    state.policySaveState = "idle";
+    state.policySaveCode = null;
+    updateDirtyFlag();
+    renderPermissionsPanel($("panel-permissions"), state, handlers);
+    if (refocus) focusCheckedRadio(taskName);
+  },
+
+  onChangePluginPolicy(permissionKey, value, refocus) {
+    if (!state.policyDraft) return;
+    state.policyDraft.plugins = { ...(state.policyDraft.plugins ?? {}), [permissionKey]: value };
+    state.policySaveState = "idle";
+    state.policySaveCode = null;
+    updateDirtyFlag();
+    renderPermissionsPanel($("panel-permissions"), state, handlers);
+    if (refocus) {
+      const pl = (state.dashboard?.plugins ?? []).find((x) => x.permissionKey === permissionKey);
+      focusCheckedRadio(pl?.name || permissionKey);
+    }
+  },
+
+  onToggleMoreSettings() {
+    state.moreSettingsOpen = !state.moreSettingsOpen;
+    renderPermissionsPanel($("panel-permissions"), state, handlers);
+  },
+
+  onRequestAutoAll() {
+    state.riskConfirm = { checked: false };
+    renderPermissionsPanel($("panel-permissions"), state, handlers);
+  },
+
+  onCancelRiskConfirm() {
+    state.riskConfirm = null;
+    renderPermissionsPanel($("panel-permissions"), state, handlers);
+  },
+
+  onToggleRiskChecked(checked) {
+    if (!state.riskConfirm) return;
+    state.riskConfirm.checked = Boolean(checked);
+  },
+
+  async onConfirmAutoAll() {
+    if (!state.riskConfirm?.checked) return;
+    state.riskConfirm = null;
+    const dash = state.dashboard;
+    if (!dash || !state.selectedProjectId) return;
+    const project = dash.projects.find((p) => p.id === state.selectedProjectId);
+    const tasks = {};
+    for (const t of project?.tasks ?? []) tasks[t] = "allow";
+    const plugins = {};
+    for (const pl of dash.plugins ?? []) {
+      if (pl?.permissionKey) plugins[pl.permissionKey] = "allow";
+    }
+    state.policyDraft = {
+      connectionId: state.selectedConnectionId,
+      read: "allow",
+      write: "allow",
+      delete: "allow",
+      push: "allow",
+      power: "allow",
+      tasks,
+      plugins,
+    };
+    updateDirtyFlag();
+    if (dash.enforcement !== "active") {
+      showToast("预览：已切换为完全放开");
+      renderPermissionsPanel($("panel-permissions"), state, handlers);
+      return;
+    }
+    await handlers.onSavePolicy();
+  },
+
+  async onApplyApproveMode() {
+    const dash = state.dashboard;
+    if (!dash || !state.selectedProjectId) return;
+    const project = dash.projects.find((p) => p.id === state.selectedProjectId);
+    const tasks = {};
+    for (const t of project?.tasks ?? []) tasks[t] = "ask";
+    const plugins = {};
+    for (const pl of dash.plugins ?? []) {
+      if (pl?.permissionKey) plugins[pl.permissionKey] = "ask";
+    }
+    state.policyDraft = {
+      connectionId: state.selectedConnectionId,
+      read: "allow",
+      write: "ask",
+      delete: "ask",
+      push: "ask",
+      power: "ask",
+      tasks,
+      plugins,
+    };
+    updateDirtyFlag();
+    if (dash.enforcement !== "active") {
+      renderPermissionsPanel($("panel-permissions"), state, handlers);
+      return;
+    }
+    await handlers.onSavePolicy();
+  },
+
+  onResetPolicyDraft() {
+    if (!state.policyBaseline) return;
+    state.policyDraft = JSON.parse(state.policyBaseline);
+    state.policyDirty = false;
+    state.policySaveState = "idle";
+    state.policySaveMessage = "";
+    state.policySaveCode = null;
+    renderPermissionsPanel($("panel-permissions"), state, handlers);
+  },
+
+  async onSavePolicy() {
+    if (!state.policyDraft || !state.selectedProjectId) return;
+    state.policySaveState = "saving";
+    state.policySaveMessage = "";
+    state.policySaveCode = null;
+    renderPermissionsPanel($("panel-permissions"), state, handlers);
+
+    try {
+      const saved = await saveProjectPolicy(
+        state.selectedProjectId,
+        state.policyDraft,
+        state.policyRevision
+      );
+      state.policyRevision = saved?.revision ?? state.policyRevision + 1;
+      const savedPolicy = saved?.policy ?? state.policyDraft;
+      state.policyBaseline = JSON.stringify(savedPolicy);
+      state.policyDraft = JSON.parse(state.policyBaseline);
+      state.policyDirty = false;
+      state.policySaveState = "saved";
+
+      const [dash, appRes, actRes] = await Promise.all([
+        getDashboard(),
+        listApprovals().catch((err) => ({ items: state.approvals, error: err })),
+        listActivity(null).catch((err) => ({ items: state.activities, nextCursor: state.activityNextCursor, error: err })),
+      ]);
+      state.dashboard = dash;
+      state.approvals = appRes.items ?? [];
+      state.approvalsError = appRes.error ? (appRes.error.message || "拉取审批失败") : null;
+      state.activities = actRes.items ?? [];
+      state.activityNextCursor = actRes.nextCursor ?? null;
+      state.activityError = actRes.error ? (actRes.error.message || "拉取活动记录失败") : null;
+      syncPolicySelection(true);
+      state.policySaveState = "saved";
+      renderAll();
+    } catch (error) {
+      state.policySaveState = "error";
+      state.policySaveCode = error?.code ?? null;
+      if (error?.code === "revision_conflict") {
+        state.policySaveMessage = "保存失败：该项目的权限版本已更新，请先重新加载最新配置后再改。";
+      } else {
+        state.policySaveMessage = `保存失败：${error?.message || "未知错误"}`;
+      }
+      renderPermissionsPanel($("panel-permissions"), state, handlers);
+      showToast(state.policySaveMessage, "error");
+    }
+  },
+
+  onToggleActivityLog(id, isOpen) {
+    if (isOpen) state.expandedActivityIds.add(id);
+    else state.expandedActivityIds.delete(id);
+  },
+
+  async onLoadMoreActivity() {
+    if (!state.activityNextCursor || state.loadingMoreActivity) return;
+    state.loadingMoreActivity = true;
+    renderActivityPanel($("panel-activity"), state, handlers);
+    try {
+      const res = await listActivity(state.activityNextCursor);
+      const seen = new Set(state.activities.map((a) => a.id));
+      for (const item of res.items) {
+        if (!seen.has(item.id)) state.activities.push(item);
+      }
+      state.activityNextCursor = res.nextCursor;
+    } catch (error) {
+      showToast(error?.message || "加载更多活动记录失败", "error");
+    } finally {
+      state.loadingMoreActivity = false;
+      renderActivityPanel($("panel-activity"), state, handlers);
+    }
+  },
+
+  onRefreshAll() {
+    refreshAll(true);
+  },
+};
+
+function focusCheckedRadio(key) {
+  const labelMap = {
+    read: "读取文件与代码搜索 权限",
+    write: "修改文件（补丁 / 写入） 权限",
+    delete: "删除文件 权限",
+    push: "Git 推送 权限",
+    power: "电源控制（关机 / 待机） 权限",
+  };
+  const aria = labelMap[key] ?? `${key} 权限`;
+  const group = document.querySelector(`[role="radiogroup"][aria-label="${CSS.escape(aria)}"]`);
+  const checked = group?.querySelector('[role="radio"][aria-checked="true"]');
+  checked?.focus();
+}
+
+function renderAll() {
+  updateHeaderAndBanners();
+  renderApprovalsPanel($("panel-approvals"), state, handlers);
+  renderPermissionsPanel($("panel-permissions"), state, handlers);
+  renderOverviewPanel($("panel-overview"), state, handlers);
+  renderActivityPanel($("panel-activity"), state, handlers);
+}
+
+async function refreshAll(resetDraft = false, silent = false) {
+  if (state.loading) return;
+  state.loading = true;
+  if (!silent) {
+    $("refresh-btn").disabled = true;
+    $("service-pill").dataset.state = "loading";
+    $("service-label").textContent = "正在刷新…";
+  }
+
+  try {
+    const dash = await getDashboard();
+    state.dashboard = dash;
+    state.transportError = null;
+    state.transportCode = null;
+
+    const [appRes, actRes] = await Promise.all([
+      listApprovals().catch((err) => ({ items: [], error: err })),
+      listActivity(null).catch((err) => ({ items: [], nextCursor: null, error: err })),
+    ]);
+
+    state.approvals = appRes.items ?? [];
+    state.approvalsUnsupported = Boolean(appRes.unsupported);
+    state.approvalsError =
+      appRes.error && dash.enforcement === "active"
+        ? appRes.error.message || "读取审批列表失败"
+        : null;
+    const freshActivities = actRes.items ?? [];
+    if (silent && state.activities.length > freshActivities.length && state.activeTab === "activity") {
+      const seen = new Set(freshActivities.map((a) => a.id));
+      state.activities = [...freshActivities, ...state.activities.filter((a) => !seen.has(a.id))];
+    } else {
+      state.activities = freshActivities;
+      state.activityNextCursor = actRes.nextCursor ?? null;
+    }
+    state.activityUnsupported = Boolean(actRes.unsupported);
+    state.activityError =
+      actRes.error && dash.enforcement === "active"
+        ? actRes.error.message || "读取活动记录失败"
+        : null;
+
+    syncPolicySelection(resetDraft);
+    ensureRunningPoll();
+  } catch (error) {
+    state.transportError = error?.message || "无法连接到本机助手";
+    state.transportCode = error?.code || "transport";
+    state.dashboard = null;
+    state.approvals = [];
+    state.activities = [];
+    state.activityNextCursor = null;
+  } finally {
+    state.loading = false;
+    if (!silent) $("refresh-btn").disabled = false;
+    renderAll();
+  }
+}
+
+function startLiveSync() {
+  if (!IS_EXTENSION || liveSyncTimer) return;
+  liveSyncTimer = setInterval(() => {
+    if (
+      document.hidden ||
+      state.loading ||
+      state.decidingIds.size > 0 ||
+      state.policySaveState === "saving"
+    ) {
+      return;
+    }
+    refreshAll(false, true);
+  }, 3000);
+}
+
+async function setupPreviewBar() {
+  const bar = $("preview-bar");
+  if (IS_EXTENSION) {
+    bar.hidden = true;
+    return;
+  }
+  const scenarios = await getPreviewScenarios();
+  const select = $("scenario-select");
+  const current = getPreviewScenario();
+  for (const sc of scenarios) {
+    const opt = document.createElement("option");
+    opt.value = sc.id;
+    opt.textContent = sc.label;
+    if (sc.id === current) opt.selected = true;
+    select.append(opt);
+  }
+  select.addEventListener("change", async () => {
+    await setPreviewScenario(select.value);
+    state.policySaveState = "idle";
+    state.policySaveMessage = "";
+    state.policySaveCode = null;
+    state.expandedActivityIds.clear();
+    if (select.value === "denied" || select.value === "expired") {
+      state.approvalFilter = "all";
+      setActiveTab("approvals");
+    } else if (select.value === "pending" || select.value === "with_godot_plugin") {
+      state.approvalFilter = "pending";
+      setActiveTab("approvals");
+    } else if (select.value === "not_installed" || select.value === "conflict") {
+      setActiveTab("permissions");
+    } else if (select.value === "empty" || select.value === "offline" || select.value === "host_missing") {
+      setActiveTab("overview");
+    }
+    await refreshAll(true);
+  });
+  bar.hidden = false;
+}
+
+function setupControls() {
+  let savedTheme = "auto";
+  try {
+    const stored = localStorage.getItem("gemini_bridge_theme");
+    if (THEME_CYCLE.includes(stored)) savedTheme = stored;
+  } catch {}
+  applyTheme(savedTheme);
+
+  $("theme-toggle").addEventListener("click", () => {
+    const idx = THEME_CYCLE.indexOf(state.theme);
+    const next = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
+    applyTheme(next);
+  });
+
+  $("refresh-btn").addEventListener("click", () => refreshAll(false));
+  $("pending-callout").addEventListener("click", () => setActiveTab("approvals", true));
+
+  for (const name of TABS) {
+    const btn = $(`tab-${name}`);
+    btn.addEventListener("click", () => setActiveTab(name));
+    btn.addEventListener("keydown", (event) => {
+      const idx = TABS.indexOf(name);
+      if (event.key === "ArrowRight") {
+        event.preventDefault();
+        setActiveTab(TABS[(idx + 1) % TABS.length], true);
+      } else if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        setActiveTab(TABS[(idx - 1 + TABS.length) % TABS.length], true);
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        setActiveTab(TABS[0], true);
+      } else if (event.key === "End") {
+        event.preventDefault();
+        setActiveTab(TABS[TABS.length - 1], true);
+      }
+    });
+  }
+
+  document.addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const tag = event.target?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if (event.key === "r" || event.key === "R") {
+      event.preventDefault();
+      refreshAll(false);
+    }
+  });
+}
+
+setupControls();
+setupPreviewBar().then(() => {
+  startCountdownTicker();
+  startLiveSync();
+  refreshAll(true);
+});

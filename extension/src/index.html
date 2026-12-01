@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gemini Bridge</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="panel.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar" aria-label="Gemini Bridge 顶部栏">
+      <div class="brand">
+        <img class="brand-icon" src="icons/icon.svg" alt="" width="20" height="20">
+        <h1>Gemini Bridge</h1>
+        <span id="service-pill" class="status-chip" data-state="loading" role="status" aria-live="polite" title="仅代表本机 Gemini Bridge 服务在线状态，不代表 Gemini 网页已关联">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="service-label">检测中</span>
+        </span>
+      </div>
+      <div class="topbar-actions">
+        <button id="theme-toggle" class="circle-btn" type="button" title="切换深浅色主题（当前：自动）" aria-label="切换深浅色主题">
+          <svg id="theme-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+          </svg>
+        </button>
+        <button id="refresh-btn" class="circle-btn" type="button" title="刷新状态 (R)" aria-label="刷新本机状态">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+            <path d="M21 3v6h-6"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <section id="preview-bar" class="preview-bar" hidden aria-label="本地演示场景">
+      <label class="preview-tag" for="scenario-select">预览</label>
+      <select id="scenario-select" class="preview-select"></select>
+    </section>
+
+    <div id="global-banner" class="banner" hidden role="alert"></div>
+
+    <div class="tabbar-wrap">
+      <nav class="tabbar" role="tablist" aria-label="控制台分区">
+        <button id="tab-approvals" class="tab-btn" type="button" role="tab" aria-selected="true" aria-controls="panel-approvals" data-tab="approvals">
+          <span>审批</span>
+          <span id="badge-approvals" class="tab-badge" hidden>0</span>
+        </button>
+        <button id="tab-permissions" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-permissions" data-tab="permissions" tabindex="-1">
+          <span>权限</span>
+        </button>
+        <button id="tab-overview" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-overview" data-tab="overview" tabindex="-1">
+          <span>总览</span>
+        </button>
+        <button id="tab-activity" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-activity" data-tab="activity" tabindex="-1">
+          <span>活动</span>
+        </button>
+      </nav>
+    </div>
+
+    <button id="pending-callout" class="pending-callout" type="button" hidden>
+      <span class="callout-dot" aria-hidden="true"></span>
+      <span id="pending-callout-text">有操作等待确认</span>
+      <span class="callout-action">查看</span>
+    </button>
+
+    <main class="content" id="main-content">
+      <section id="panel-approvals" class="tab-panel" role="tabpanel" aria-labelledby="tab-approvals"></section>
+      <section id="panel-permissions" class="tab-panel" role="tabpanel" aria-labelledby="tab-permissions" hidden></section>
+      <section id="panel-overview" class="tab-panel" role="tabpanel" aria-labelledby="tab-overview" hidden></section>
+      <section id="panel-activity" class="tab-panel" role="tabpanel" aria-labelledby="tab-activity" hidden></section>
+    </main>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,119 @@
+"""Authenticated MCP over loopback. Browser approval decisions use the native host."""
+import asyncio
+import contextlib
+import logging
+import sys
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import uvicorn
+from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.responses import PlainTextResponse
+
+from .files import add_file_tools, make_download_handler, make_upload_handler
+from .git_tools import add_git_tools
+from .local_runtime import reap_dead_dirs
+from .owner_auth import OwnerAuth, SCOPE
+from .permission_engine import Permissions, ProtectedMCP
+from .plugins import PluginContext
+from .power_tools import add_power_tools
+from .project_edit import add_edit_tools
+from .project_registry import Projects
+from .project_tasks import add_task_tools
+from .project_trash import add_trash
+from .project_tree import add_search
+
+
+def build_app(state, port, origin, *, power=False, plugins=None, nonce):
+    root = Path("/")
+    projects = Projects(state / "projects.json", root, state)
+    auth = OwnerAuth(state / "owner.sqlite3", origin, "registered project permissions")
+    mcp = ProtectedMCP(
+        "Gemini Bridge",
+        stateless_http=True,
+        json_response=True,
+        auth_server_provider=auth,
+        auth=AuthSettings(
+            issuer_url=origin,
+            resource_server_url=origin + "/mcp",
+            client_registration_options=ClientRegistrationOptions(
+                enabled=True, valid_scopes=[SCOPE], default_scopes=[SCOPE],
+                client_secret_expiry_seconds=365 * 86400,
+            ),
+            revocation_options=RevocationOptions(enabled=True),
+            required_scopes=[SCOPE],
+            validate_token_resource=True,
+        ),
+        transport_security=TransportSecuritySettings(
+            allowed_hosts=[urlsplit(origin).netloc, f"127.0.0.1:{port}"],
+            allowed_origins=[origin, "https://gemini.google.com"],
+        ),
+    )
+    add_file_tools(mcp, root, state, origin, auth.create_upload_ticket, auth.create_download_ticket, projects=projects)
+    add_edit_tools(mcp, projects)
+    add_search(mcp, projects)
+    add_trash(mcp, projects)
+    tasks = add_task_tools(mcp, projects, state)
+    add_git_tools(mcp, root, state)
+    extensions = PluginContext(mcp, projects, state, auth)
+    extensions.load(plugins)
+    permissions = Permissions(mcp, projects, auth, state / "control.sqlite3", extensions)
+    if power:
+        if not sys.platform.startswith("linux"):
+            raise ValueError("Power control requires Linux logind.")
+        add_power_tools(mcp, grant=permissions.power_grant)
+    mcp.custom_route("/owner/{ticket}", methods=["GET"])(auth.owner_page)
+    mcp.custom_route("/upload/{ticket}", methods=["PUT", "POST"])(
+        make_upload_handler(auth.consume_upload_ticket, get_path=projects.guard, authorize=permissions.verify_ticket)
+    )
+    mcp.custom_route("/download/{ticket}", methods=["GET"])(
+        make_download_handler(auth.consume_download_ticket, authorize=permissions.verify_ticket)
+    )
+
+    @mcp.custom_route("/healthz", methods=["GET"])
+    async def health(request):
+        # The native host reads this nonce from state readable by the local owner only.
+        if request.headers.get("x-gemini-bridge-check") != nonce:
+            return PlainTextResponse("ready\n", headers={"Cache-Control": "no-store"})
+        return PlainTextResponse("ready\n", headers={
+            "Cache-Control": "no-store", "X-Gemini-Bridge-Enforcement": "v1",
+            "X-Gemini-Bridge-Catalog": origin,
+        })
+
+    app = mcp.streamable_http_app()
+    permissions.attach(app)
+    original_lifespan = app.router.lifespan_context
+
+    async def cleanup():
+        while True:
+            for operation in (auth.purge_expired, *extensions.cleanup):
+                try:
+                    await asyncio.to_thread(operation)
+                except OSError:
+                    logging.getLogger(__name__).exception("Periodic cleanup failed")
+            await asyncio.sleep(300)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app):
+        async with original_lifespan(app) as value:
+            cleanup_task = asyncio.create_task(cleanup())
+            try:
+                yield value
+            finally:
+                cleanup_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await cleanup_task
+                await asyncio.to_thread(tasks.shutdown)
+
+    app.router.lifespan_context = lifespan
+    return app
+
+
+def server(state, port, origin, *, power=False, plugins=None, nonce):
+    reap_dead_dirs(state / ".runs")
+    app = build_app(state, port, origin, power=power, plugins=plugins, nonce=nonce)
+    return uvicorn.Server(uvicorn.Config(
+        app, host="127.0.0.1", port=port, access_log=False,
+        proxy_headers=False, timeout_graceful_shutdown=3,
+    ))

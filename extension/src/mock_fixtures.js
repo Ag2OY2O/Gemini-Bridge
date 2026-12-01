@@ -1,0 +1,578 @@
+// 本地设计预览数据与交互式 Mock（仅用于非扩展网页预览，正式扩展包不打包本文件）
+
+export const SCENARIOS = [
+  { id: "pending", label: "待审批（通用核心 · 无插件）" },
+  { id: "with_godot_plugin", label: "待审批（已装 Godot 插件）" },
+  { id: "host_missing", label: "首次未安装（新手引导）" },
+  { id: "offline", label: "服务离线" },
+  { id: "empty", label: "空项目列表" },
+  { id: "denied", label: "已拒绝" },
+  { id: "expired", label: "已过期 / 失效" },
+  { id: "not_installed", label: "后端未接拦截" },
+  { id: "conflict", label: "保存冲突演示" },
+];
+
+const MINUTE = 60 * 1000;
+
+function isoOffset(msOffset) {
+  return new Date(Date.now() + msOffset).toISOString();
+}
+
+function makeErr(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function buildScenarioState(scenarioId) {
+  const withGodot = scenarioId === "with_godot_plugin";
+
+  const baseConnections = [
+    { id: "conn_gemini_web", label: "Gemini 网页版（主连接）" },
+    { id: "conn_gemini_alt", label: "Gemini 备用连接" },
+  ];
+
+  const installedPlugins = withGodot
+    ? [
+        {
+          id: "godot",
+          name: "Godot 试玩与诊断",
+          description: "在隔离窗口启动游戏、截屏、录动图与场景诊断（可选插件）",
+          permissionKey: "godot",
+          risk: "normal",
+        },
+      ]
+    : [];
+
+  const baseProjects = [
+    {
+      id: "acme-web",
+      path: "/workspace/acme-web",
+      tasks: ["test", "lint", "build"],
+      isDefault: true,
+    },
+    {
+      id: "api-service",
+      path: "/workspace/api-service",
+      tasks: ["pytest", "typecheck"],
+      isDefault: false,
+    },
+  ];
+
+  const basePolicies = [
+    {
+      projectId: "acme-web",
+      revision: 3,
+      policy: {
+        connectionId: "conn_gemini_web",
+        read: "allow",
+        write: "ask",
+        delete: "ask",
+        push: "deny",
+        power: "deny",
+        tasks: {
+          test: "allow",
+          lint: "allow",
+          build: "ask",
+        },
+        plugins: withGodot ? { godot: "ask" } : {},
+      },
+    },
+    {
+      projectId: "api-service",
+      revision: 1,
+      policy: {
+        connectionId: "conn_gemini_web",
+        read: "allow",
+        write: "deny",
+        delete: "deny",
+        push: "deny",
+        power: "deny",
+        tasks: {
+          pytest: "ask",
+          typecheck: "allow",
+        },
+        plugins: withGodot ? { godot: "deny" } : {},
+      },
+    },
+  ];
+
+  const sampleDiff = [
+    "--- a/src/components/SearchBar.tsx",
+    "+++ b/src/components/SearchBar.tsx",
+    "@@ -42,7 +42,7 @@ export function SearchBar({ onSearch }: Props) {",
+    '   const [query, setQuery] = useState("");',
+    "   const handleSubmit = (e: FormEvent) => {",
+    "     e.preventDefault();",
+    '-    onSearch(query);',
+    '+    onSearch(query.trim());',
+    "   };",
+  ].join("\n");
+
+  const pendingApprovals = [
+    {
+      id: "apr_019f_patch",
+      connectionId: "conn_gemini_web",
+      source: "Gemini 网页版（主连接）",
+      action: "apply_patch",
+      actionLabel: "局部修改文件（补丁）",
+      risk: "normal",
+      projectId: "acme-web",
+      targets: ["/workspace/acme-web/src/components/SearchBar.tsx"],
+      diff: sampleDiff,
+      impact: "修改 1 个源码文件（+1 / -1 行），提交搜索前自动去除首尾空白",
+      createdAt: isoOffset(-35 * 1000),
+      expiresAt: isoOffset(4 * MINUTE + 25 * 1000),
+      status: "pending",
+    },
+    {
+      id: "apr_019e_del",
+      connectionId: "conn_gemini_web",
+      source: "Gemini 网页版（主连接）",
+      action: "delete_file",
+      actionLabel: "删除文件（移入回收站）",
+      risk: "high",
+      projectId: "acme-web",
+      targets: ["/workspace/acme-web/scripts/tmp_debug.ts"],
+      diff: null,
+      impact: "将 1 个临时调试脚本移入系统回收站（可还原）",
+      createdAt: isoOffset(-95 * 1000),
+      expiresAt: isoOffset(3 * MINUTE + 25 * 1000),
+      status: "pending",
+    },
+  ];
+
+  const baseActivities = [
+    {
+      id: "act_105",
+      approvalId: null,
+      connectionId: "conn_gemini_web",
+      source: "Gemini 网页版（主连接）",
+      projectId: "acme-web",
+      action: "run_task",
+      actionLabel: "运行项目预设任务",
+      status: "succeeded",
+      createdAt: isoOffset(-3 * MINUTE),
+      summary: "单元测试（test）运行完成，48/48 项全部通过",
+      log: "[10:12:04] npm test -> 48 passed, 0 failed (3.6s)",
+    },
+    {
+      id: "act_104",
+      approvalId: null,
+      connectionId: "conn_gemini_web",
+      source: "Gemini 网页版（主连接）",
+      projectId: "api-service",
+      action: "write_file",
+      actionLabel: "写入文件",
+      status: "denied",
+      createdAt: isoOffset(-15 * MINUTE),
+      summary: "写入被本机策略直接拦截（当前项目写入策略为禁止）",
+      log: null,
+    },
+    {
+      id: "act_103",
+      approvalId: null,
+      connectionId: "conn_gemini_web",
+      source: "Gemini 网页版（主连接）",
+      projectId: "acme-web",
+      action: "read_lines",
+      actionLabel: "按行读取代码",
+      status: "succeeded",
+      createdAt: isoOffset(-26 * MINUTE),
+      summary: "按行读取 /workspace/acme-web/src/components/SearchBar.tsx（第 1–80 行）",
+      log: null,
+    },
+    {
+      id: "act_102",
+      approvalId: null,
+      connectionId: "conn_gemini_web",
+      source: "Gemini 网页版（主连接）",
+      projectId: "acme-web",
+      action: "run_task",
+      actionLabel: "运行项目预设任务",
+      status: "succeeded",
+      createdAt: isoOffset(-40 * MINUTE),
+      summary: "代码检查（lint）通过，无告警",
+      log: "eslint src/: 0 errors, 0 warnings",
+    },
+  ];
+
+  if (scenarioId === "host_missing") {
+    return {
+      failTransport: true,
+      failCode: "host_not_installed",
+      conflictNextSave: false,
+      dashboard: null,
+      approvals: [],
+      activities: [],
+    };
+  }
+
+  if (scenarioId === "empty") {
+    return {
+      failTransport: false,
+      conflictNextSave: false,
+      dashboard: {
+        service: { state: "ready", version: "0.1.0", port: 47645 },
+        registry: "ready",
+        projects: [],
+        plugins: [],
+        enforcement: "active",
+        connections: [baseConnections[0]],
+        policies: [],
+        pendingCount: 0,
+        mode: "preview",
+      },
+      approvals: [],
+      activities: [],
+    };
+  }
+
+  if (scenarioId === "offline") {
+    return {
+      failTransport: false,
+      conflictNextSave: false,
+      dashboard: {
+        service: { state: "offline", version: "0.1.0", port: 47645 },
+        registry: "unavailable",
+        projects: [],
+        plugins: [],
+        enforcement: "not_installed",
+        connections: [],
+        policies: [],
+        pendingCount: 0,
+        mode: "preview",
+      },
+      approvals: [],
+      activities: [],
+    };
+  }
+
+  if (scenarioId === "denied") {
+    return {
+      failTransport: false,
+      conflictNextSave: false,
+      dashboard: {
+        service: { state: "ready", version: "0.1.0", port: 47645 },
+        registry: "ready",
+        projects: baseProjects,
+        plugins: [],
+        enforcement: "active",
+        connections: baseConnections,
+        policies: basePolicies,
+        pendingCount: 0,
+        mode: "preview",
+      },
+      approvals: [
+        {
+          id: "apr_denied_1",
+          connectionId: "conn_gemini_web",
+          source: "Gemini 网页版（主连接）",
+          action: "git_exec",
+          actionLabel: "执行 Git 变更 / 推送",
+          risk: "high",
+          projectId: "acme-web",
+          targets: ["/workspace/acme-web"],
+          diff: null,
+          impact: "git push origin main — 尝试推送 2 个本地提交（已由用户拒绝，未执行）",
+          createdAt: isoOffset(-4 * MINUTE),
+          expiresAt: isoOffset(1 * MINUTE),
+          status: "denied",
+        },
+      ],
+      activities: [
+        {
+          id: "act_denied_1",
+          approvalId: "apr_denied_1",
+          connectionId: "conn_gemini_web",
+          source: "Gemini 网页版（主连接）",
+          projectId: "acme-web",
+          action: "git_exec",
+          actionLabel: "执行 Git 变更 / 推送",
+          status: "denied",
+          createdAt: isoOffset(-3 * MINUTE),
+          summary: "推送请求被用户拒绝，远端与本地均无变动",
+          log: "approval apr_denied_1 rejected by local user",
+        },
+        ...baseActivities,
+      ],
+    };
+  }
+
+  if (scenarioId === "expired") {
+    return {
+      failTransport: false,
+      conflictNextSave: false,
+      dashboard: {
+        service: { state: "ready", version: "0.1.0", port: 47645 },
+        registry: "ready",
+        projects: baseProjects,
+        plugins: [],
+        enforcement: "active",
+        connections: baseConnections,
+        policies: basePolicies,
+        pendingCount: 0,
+        mode: "preview",
+      },
+      approvals: [
+        {
+          id: "apr_expired_1",
+          connectionId: "conn_gemini_web",
+          source: "Gemini 网页版（主连接）",
+          action: "apply_patch",
+          actionLabel: "局部修改文件（补丁）",
+          risk: "normal",
+          projectId: "acme-web",
+          targets: ["/workspace/acme-web/src/components/SearchBar.tsx"],
+          diff: sampleDiff,
+          impact: "等待确认超时，审批已过期，文件未被修改",
+          createdAt: isoOffset(-12 * MINUTE),
+          expiresAt: isoOffset(-2 * MINUTE),
+          status: "expired",
+        },
+      ],
+      activities: baseActivities,
+    };
+  }
+
+  if (scenarioId === "not_installed") {
+    return {
+      failTransport: false,
+      conflictNextSave: false,
+      dashboard: {
+        service: { state: "ready", version: "0.1.0", port: 47645 },
+        registry: "ready",
+        projects: baseProjects,
+        plugins: [],
+        enforcement: "not_installed",
+        connections: [baseConnections[0]],
+        policies: [],
+        pendingCount: 0,
+        mode: "preview",
+      },
+      approvals: [],
+      activities: [],
+    };
+  }
+
+  return {
+    failTransport: false,
+    conflictNextSave: scenarioId === "conflict",
+    dashboard: {
+      service: { state: "ready", version: "0.1.0", port: 47645 },
+      registry: "ready",
+      projects: baseProjects,
+      plugins: installedPlugins,
+      enforcement: "active",
+      connections: baseConnections,
+      policies: basePolicies,
+      pendingCount: pendingApprovals.length,
+      mode: "preview",
+    },
+    approvals: pendingApprovals,
+    activities: baseActivities,
+  };
+}
+
+export class MockWorkbenchBackend {
+  constructor(initialScenario = "pending") {
+    this.scenarioId = initialScenario;
+    this.state = buildScenarioState(initialScenario);
+    this.pendingTimers = [];
+  }
+
+  setScenario(scenarioId) {
+    this.clearTimers();
+    this.scenarioId = scenarioId;
+    this.state = buildScenarioState(scenarioId);
+  }
+
+  clearTimers() {
+    for (const t of this.pendingTimers) clearTimeout(t);
+    this.pendingTimers = [];
+  }
+
+  _checkTransport() {
+    if (this.state.failTransport) {
+      throw makeErr(
+        this.state.failCode || "native_disconnected",
+        "未检测到本机 Gemini Bridge 通信助手（预览模拟首次未安装状态）"
+      );
+    }
+  }
+
+  _recountPending() {
+    if (!this.state.dashboard) return;
+    const now = Date.now();
+    for (const item of this.state.approvals) {
+      if (item.status === "pending" && Date.parse(item.expiresAt) <= now) {
+        item.status = "expired";
+      }
+    }
+    this.state.dashboard.pendingCount = this.state.approvals.filter(
+      (item) => item.status === "pending"
+    ).length;
+  }
+
+  async getDashboard() {
+    await new Promise((r) => setTimeout(r, 110));
+    this._checkTransport();
+    this._recountPending();
+    return clone(this.state.dashboard);
+  }
+
+  async saveProjectPolicy(projectId, policy, revision) {
+    await new Promise((r) => setTimeout(r, 200));
+    this._checkTransport();
+    if (this.state.dashboard.enforcement !== "active") {
+      throw makeErr("not_installed", "后端尚未接入权限拦截，当前仅支持界面预览");
+    }
+    const list = this.state.dashboard.policies;
+    const idx = list.findIndex(
+      (p) => p.projectId === projectId && p.policy.connectionId === policy.connectionId
+    );
+    const currentRev = idx >= 0 ? list[idx].revision : 0;
+
+    if (this.state.conflictNextSave) {
+      this.state.conflictNextSave = false;
+      if (idx >= 0) list[idx].revision = currentRev + 1;
+      throw makeErr("revision_conflict", "权限配置已被其他窗口更新，请刷新最新配置后再保存");
+    }
+
+    if (revision !== currentRev) {
+      throw makeErr("revision_conflict", `版本不匹配（当前最新为 v${currentRev}，提交为 v${revision}）`);
+    }
+
+    const nextRevision = currentRev + 1;
+    const entry = { projectId, revision: nextRevision, policy: clone(policy) };
+    if (idx >= 0) list[idx] = entry;
+    else list.push(entry);
+
+    this.state.activities.unshift({
+      id: `act_pol_${Date.now()}`,
+      approvalId: null,
+      connectionId: policy.connectionId,
+      source: "Gemini Bridge",
+      projectId,
+      action: "policy.save",
+      actionLabel: "保存权限配置",
+      status: "succeeded",
+      createdAt: new Date().toISOString(),
+      summary: `已更新项目「${projectId}」权限规则（版本 v${nextRevision}）`,
+      log: JSON.stringify(policy, null, 2),
+    });
+
+    return clone(entry);
+  }
+
+  async listApprovals() {
+    await new Promise((r) => setTimeout(r, 90));
+    this._checkTransport();
+    this._recountPending();
+    return { items: clone(this.state.approvals) };
+  }
+
+  async decideApproval(id, decision) {
+    await new Promise((r) => setTimeout(r, 180));
+    this._checkTransport();
+    this._recountPending();
+    const item = this.state.approvals.find((x) => x.id === id);
+    if (!item) throw makeErr("not_found", "未找到该审批请求");
+    if (item.status !== "pending") {
+      throw makeErr("already_decided", `该请求状态已是「${item.status}」，无法重复操作`);
+    }
+
+    if (decision === "deny") {
+      item.status = "denied";
+      this._recountPending();
+      this.state.activities.unshift({
+        id: `act_dec_${Date.now()}`,
+        approvalId: item.id,
+        connectionId: item.connectionId,
+        source: item.source,
+        projectId: item.projectId,
+        action: item.action,
+        actionLabel: item.actionLabel,
+        status: "denied",
+        createdAt: new Date().toISOString(),
+        summary: `已拒绝 ${item.targets.join(", ")} 的操作请求，未做改动`,
+        log: `decision=deny, approvalId=${item.id}`,
+      });
+      return clone(item);
+    }
+
+    if (decision === "cancel") {
+      item.status = "cancelled";
+      this._recountPending();
+      return clone(item);
+    }
+
+    if (decision === "allow_once" || decision === "allow_all") {
+      if (decision === "allow_all") {
+        const permKeyMap = {
+          read_file: ["read"],
+          read_lines: ["read"],
+          read_project_files: ["read"],
+          search_files: ["read"],
+          write_file: ["write"],
+          apply_patch: ["write"],
+          create_directory: ["write"],
+          move_file: ["write", "delete"],
+          delete_file: ["delete"],
+          git_exec: ["push"],
+          shutdown_pc: ["power"],
+          suspend_pc: ["power"],
+        };
+        const keys = permKeyMap[item.action] ?? ["write"];
+        const list = this.state.dashboard.policies;
+        const entry = list.find(
+          (p) => p.projectId === item.projectId && p.policy.connectionId === item.connectionId
+        );
+        if (entry) {
+          for (const k of keys) entry.policy[k] = "allow";
+          entry.revision += 1;
+        }
+      }
+
+      item.status = "running";
+      this._recountPending();
+      const timer = setTimeout(() => {
+        if (item.status === "running") {
+          item.status = "succeeded";
+          this.state.activities.unshift({
+            id: `act_exec_${Date.now()}`,
+            approvalId: item.id,
+            connectionId: item.connectionId,
+            source: item.source,
+            projectId: item.projectId,
+            action: item.action,
+            actionLabel: item.actionLabel,
+            status: "succeeded",
+            createdAt: new Date().toISOString(),
+            summary: `${decision === "allow_all" ? "已按允许全部放行执行" : "已按单次放行执行"}：${item.targets.join(", ")}`,
+            log: `approvalId=${item.id}\ndecision=${decision}\nresult=applied cleanly`,
+          });
+        }
+      }, 1400);
+      this.pendingTimers.push(timer);
+      return clone(item);
+    }
+
+    throw makeErr("invalid_decision", `不支持的审批决定：${decision}`);
+  }
+
+  async listActivity(cursor = null) {
+    await new Promise((r) => setTimeout(r, 90));
+    this._checkTransport();
+    const pageSize = 3;
+    const offset = cursor ? Math.max(0, Number.parseInt(cursor, 10) || 0) : 0;
+    const slice = this.state.activities.slice(offset, offset + pageSize);
+    const nextOffset = offset + slice.length;
+    const nextCursor = nextOffset < this.state.activities.length ? String(nextOffset) : null;
+    return { items: clone(slice), nextCursor };
+  }
+}
