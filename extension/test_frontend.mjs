@@ -9,7 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { scanGeminiConsentCards } from "./src/consent_detector.js";
-import { describePolicySummary } from "./src/renderers.js";
+import { describePolicySummary, formatAction } from "./src/renderers.js";
 import { mountGeminiBridgeOverlay } from "./src/bridge_overlay.js";
 
 // 轻量 DOM 模拟，用于无浏览器依赖快速回归 DOM 识别器逻辑
@@ -94,8 +94,21 @@ class MockElement {
     return this._shadow;
   }
 
-  addEventListener() {}
-  removeEventListener() {}
+  addEventListener(type, fn) {
+    if (!this._listeners) this._listeners = new Map();
+    if (!this._listeners.has(type)) this._listeners.set(type, []);
+    this._listeners.get(type).push(fn);
+  }
+  removeEventListener(type, fn) {
+    const arr = this._listeners?.get(type);
+    if (!arr) return;
+    const idx = arr.indexOf(fn);
+    if (idx >= 0) arr.splice(idx, 1);
+  }
+  click() {
+    const ev = { target: this, stopPropagation() {}, preventDefault() {} };
+    for (const fn of [...(this._listeners?.get("click") ?? [])]) fn(ev);
+  }
   setAttribute(name, val) {
     this.attrs.set(name, String(val));
   }
@@ -373,6 +386,87 @@ function makeDoc(...cards) {
   assert.equal(autoSummary.mode, "auto");
   assert.equal(autoSummary.barLabel, "完全放开");
   assert.equal(autoSummary.elevated, true);
+
+  // 2F. Web 预览与截图可选插件与看图工具动作标签校验
+  const webSummary = describePolicySummary(
+    {
+      read: "allow",
+      write: "ask",
+      delete: "ask",
+      push: "deny",
+      power: "deny",
+      tasks: {},
+      plugins: { web: "allow" },
+    },
+    { id: "webapp", tasks: [] },
+    [{ permissionKey: "web", name: "Web 预览与截图" }]
+  );
+  assert.equal(webSummary.mode, "custom");
+  assert.equal(webSummary.barLabel, "自定义 · Web 预览与截图自动放行");
+  assert.equal(formatAction("read_image"), "查看项目图片");
+  assert.equal(formatAction("web_screenshot"), "本机网页截图检查");
+  assert.equal(formatAction("web_interact"), "本机网页交互与截图");
+  assert.equal(formatAction("web_screenshot", "后端自定义标题"), "后端自定义标题");
+  assert.equal(formatAction("run_command"), "运行命令行");
+  assert.equal(formatAction("command_status"), "查看命令日志与状态");
+  assert.equal(formatAction("stop_command"), "停止运行中的命令");
+
+  // 2G. 命令行权限摘要校验（默认 ask=审批，同类放行=自定义提示，command=allow=高权限自定义）
+  const cmdApprove = describePolicySummary(
+    {
+      read: "allow",
+      write: "ask",
+      delete: "ask",
+      push: "deny",
+      power: "deny",
+      command: "ask",
+      commandAllowPrefixes: [],
+      tasks: {},
+      plugins: {},
+    },
+    { id: "webapp", tasks: [] },
+    []
+  );
+  assert.equal(cmdApprove.mode, "approve");
+  assert.equal(cmdApprove.barLabel, "审批");
+
+  const cmdPrefixAllow = describePolicySummary(
+    {
+      read: "allow",
+      write: "ask",
+      delete: "ask",
+      push: "deny",
+      power: "deny",
+      command: "ask",
+      commandAllowPrefixes: ["npm"],
+      tasks: {},
+      plugins: {},
+    },
+    { id: "webapp", tasks: [] },
+    []
+  );
+  assert.equal(cmdPrefixAllow.mode, "custom");
+  assert.equal(cmdPrefixAllow.barLabel, "自定义 · npm 命令自动放行");
+  assert.equal(cmdPrefixAllow.elevated, false);
+
+  const cmdAllAllow = describePolicySummary(
+    {
+      read: "allow",
+      write: "ask",
+      delete: "ask",
+      push: "deny",
+      power: "deny",
+      command: "allow",
+      commandAllowPrefixes: [],
+      tasks: {},
+      plugins: {},
+    },
+    { id: "webapp", tasks: [] },
+    []
+  );
+  assert.equal(cmdAllAllow.mode, "custom");
+  assert.equal(cmdAllAllow.barLabel, "自定义 · 命令行自动放行");
+  assert.equal(cmdAllAllow.elevated, true);
 }
 
 // ---------- 测试 3：双端 manifest 权限校验 ----------
@@ -420,13 +514,18 @@ function makeDoc(...cards) {
 
   let skipVal = false;
   const skipListeners = [];
+  let mockApprovals = [];
+  const decidedCalls = [];
   const transport = {
     mode: "extension",
     getDashboard: async () => structuredClone(mockDash),
-    listApprovals: async () => ({ items: [] }),
+    listApprovals: async () => ({ items: structuredClone(mockApprovals) }),
     listActivity: async () => ({ items: [], nextCursor: null }),
     saveProjectPolicy: async () => ({}),
-    decideApproval: async () => ({}),
+    decideApproval: async (id, decision) => {
+      decidedCalls.push({ id, decision });
+      return { id, status: "running" };
+    },
     getSkipWebConsent: async () => skipVal,
     setSkipWebConsent: async (v) => {
       skipVal = Boolean(v);
@@ -489,7 +588,58 @@ function makeDoc(...cards) {
   assert.equal(shell.getAttribute("data-risk"), "high");
   assert.ok(shell.textContent.includes("刚调用 · 删除文件"));
 
+  // 4E. 命令行审批卡分裂放行按钮：默认「允许同类 (npm)」，点箭头可切换至「允许所有命令」并正确提交决策
+  mockDash = {
+    ...mockDash,
+    capabilities: { command: true },
+    pendingCount: 1,
+    activeCalls: [],
+    lastToolCall: null,
+  };
+  mockApprovals = [
+    {
+      id: "apr_cmd_1",
+      connectionId: "c1",
+      source: "Gemini",
+      action: "run_command",
+      projectId: "demo",
+      command: "npm run dev -- --port 5173",
+      cwd: "/workspace/demo",
+      targets: ["/workspace/demo"],
+      allowOptions: [
+        { decision: "allow_similar", label: "允许同类 (npm)", hint: "仅本项目内自动放行 npm 命令", prefix: "npm" },
+        { decision: "allow_all", label: "允许所有命令", hint: "本项目内所有命令行自动放行" },
+      ],
+      impact: "启动本地开发服务器",
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 300000).toISOString(),
+      status: "pending",
+    },
+  ];
+  await overlay.refresh(false);
+  const topHost = globalThis.document.querySelector('[data-gemini-bridge-host="top"]');
+  const getSplitMain = () => topHost?._shadow?.querySelector(".gb-split-main");
+  const getSplitCaret = () => topHost?._shadow?.querySelector(".gb-split-caret");
+  assert.ok(topHost?._shadow?.querySelector(".gb-cmd-code")?.textContent.includes("npm run dev"), "应高亮渲染命令行");
+  assert.equal(getSplitMain()?.textContent, "允许同类 (npm)");
+  assert.equal(getSplitMain()?.getAttribute("data-decision"), "allow_similar");
+
+  // 展开分裂菜单并切换为「允许所有命令」
+  getSplitCaret().click();
+  const menuOpts = topHost._shadow.querySelectorAll(".gb-split-opt");
+  assert.equal(menuOpts.length, 2, "分裂菜单应有 2 个放行范围选项");
+  const allowAllOpt = menuOpts.find((o) => o.getAttribute("data-decision") === "allow_all");
+  assert.ok(allowAllOpt);
+  allowAllOpt.click();
+  assert.equal(getSplitMain()?.textContent, "允许所有命令");
+  assert.equal(getSplitMain()?.getAttribute("data-decision"), "allow_all");
+
+  // 点击主按钮提交决策
+  getSplitMain().click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(decidedCalls, [{ id: "apr_cmd_1", decision: "allow_all" }]);
+
   overlay.destroy();
 }
 
-console.log("[test_frontend] ALL PASSED (consent flat/nested/hijacked + strict policy summary + manifests + live overlay glow)");
+console.log("[test_frontend] ALL PASSED (consent flat/nested/hijacked + strict policy summary + manifests + live overlay glow + command split button)");

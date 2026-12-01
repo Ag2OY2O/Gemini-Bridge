@@ -24,6 +24,7 @@ PROJECT_TOOLS = {
 FILES = {
     "list_directory": "read",
     "read_file": "read",
+    "read_image": "read",
     "write_file": "write",
     "create_directory": "write",
     "create_upload_url": "write",
@@ -39,6 +40,7 @@ class Scope:
     permissions: tuple
     targets: list
     impact: str
+    command_prefix: str | None = None
 
     def summary(self):
         paths = ", ".join(self.targets)
@@ -53,6 +55,12 @@ class Scope:
             else policy.get(p, "deny")
             for p in self.permissions
         ]
+        if "command" in self.permissions:
+            command_mode = policy.get("command", "ask")
+            if (command_mode == "ask" and self.command_prefix is not None
+                and self.command_prefix in policy.get("commandAllowPrefixes", [])):
+                command_mode = "allow"
+            modes[self.permissions.index("command")] = command_mode
         return "deny" if "deny" in modes else "ask" if "ask" in modes else "allow"
 
 
@@ -84,7 +92,7 @@ def preview(action, args, scope):
     paths = [Path(p) for p in scope.targets]
     signature = [[str(p), file_stamp(p)] for p in paths]
     for p, entry in zip(paths, signature):
-        if p.is_dir() and action not in POWER:
+        if p.is_dir() and action not in POWER and action != "run_command":
             entry.append(tree_stamp(p))
             if action.startswith("git_") and (p / ".git").is_file():
                 for key in ("HEAD", "index", "config", "packed-refs", "refs"):

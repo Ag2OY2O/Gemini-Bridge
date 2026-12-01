@@ -74,6 +74,8 @@ function buildScenarioState(scenarioId) {
         delete: "ask",
         push: "deny",
         power: "deny",
+        command: "ask",
+        commandAllowPrefixes: ["pytest"],
         tasks: {
           test: "allow",
           lint: "allow",
@@ -92,6 +94,8 @@ function buildScenarioState(scenarioId) {
         delete: "deny",
         push: "deny",
         power: "deny",
+        command: "deny",
+        commandAllowPrefixes: [],
         tasks: {
           pytest: "ask",
           typecheck: "allow",
@@ -114,6 +118,27 @@ function buildScenarioState(scenarioId) {
   ].join("\n");
 
   const pendingApprovals = [
+    {
+      id: "apr_019g_cmd",
+      connectionId: "conn_gemini_web",
+      source: "Gemini 网页版（主连接）",
+      action: "run_command",
+      actionLabel: "运行命令行",
+      risk: "normal",
+      projectId: "acme-web",
+      command: "npm run dev -- --port 5173",
+      cwd: "/workspace/acme-web",
+      targets: ["/workspace/acme-web"],
+      allowOptions: [
+        { decision: "allow_similar", label: "允许同类 (npm)", hint: "仅本项目内自动放行 npm 命令", prefix: "npm" },
+        { decision: "allow_all", label: "允许所有命令", hint: "本项目内所有命令行自动放行" },
+      ],
+      diff: null,
+      impact: "在项目根目录启动本地开发服务器（端口 5173）",
+      createdAt: isoOffset(-12 * 1000),
+      expiresAt: isoOffset(4 * MINUTE + 48 * 1000),
+      status: "pending",
+    },
     {
       id: "apr_019f_patch",
       connectionId: "conn_gemini_web",
@@ -365,6 +390,7 @@ function buildScenarioState(scenarioId) {
     dashboard: {
       service: { state: "ready", version: "0.1.0", port: 47645 },
       registry: "ready",
+      capabilities: { command: true },
       projects: baseProjects,
       plugins: installedPlugins,
       enforcement: "active",
@@ -511,10 +537,11 @@ export class MockWorkbenchBackend {
       return clone(item);
     }
 
-    if (decision === "allow_once" || decision === "allow_all") {
-      if (decision === "allow_all") {
+    if (decision === "allow_once" || decision === "allow_similar" || decision === "allow_all") {
+      if (decision === "allow_similar" || decision === "allow_all") {
         const permKeyMap = {
           read_file: ["read"],
+          read_image: ["read"],
           read_lines: ["read"],
           read_project_files: ["read"],
           search_files: ["read"],
@@ -524,6 +551,7 @@ export class MockWorkbenchBackend {
           move_file: ["write", "delete"],
           delete_file: ["delete"],
           git_exec: ["push"],
+          run_command: ["command"],
           shutdown_pc: ["power"],
           suspend_pc: ["power"],
         };
@@ -533,8 +561,18 @@ export class MockWorkbenchBackend {
           (p) => p.projectId === item.projectId && p.policy.connectionId === item.connectionId
         );
         if (entry) {
-          for (const k of keys) entry.policy[k] = "allow";
-          entry.revision += 1;
+          if (decision === "allow_similar" && item.action === "run_command") {
+            const opt = (item.allowOptions ?? []).find((o) => o.decision === "allow_similar");
+            const prefix = opt?.prefix || String(item.command || "").trim().split(/\s+/)[0];
+            if (prefix) {
+              const cur = Array.isArray(entry.policy.commandAllowPrefixes) ? entry.policy.commandAllowPrefixes : [];
+              if (!cur.includes(prefix)) entry.policy.commandAllowPrefixes = [...cur, prefix];
+              entry.revision += 1;
+            }
+          } else {
+            for (const k of keys) entry.policy[k] = "allow";
+            entry.revision += 1;
+          }
         }
       }
 
@@ -543,6 +581,12 @@ export class MockWorkbenchBackend {
       const timer = setTimeout(() => {
         if (item.status === "running") {
           item.status = "succeeded";
+          const modeLabel =
+            decision === "allow_all"
+              ? "已按允许全部放行执行"
+              : decision === "allow_similar"
+                ? "已按允许同类放行执行"
+                : "已按单次放行执行";
           this.state.activities.unshift({
             id: `act_exec_${Date.now()}`,
             approvalId: item.id,
@@ -553,7 +597,7 @@ export class MockWorkbenchBackend {
             actionLabel: item.actionLabel,
             status: "succeeded",
             createdAt: new Date().toISOString(),
-            summary: `${decision === "allow_all" ? "已按允许全部放行执行" : "已按单次放行执行"}：${item.targets.join(", ")}`,
+            summary: `${modeLabel}：${item.command || item.targets.join(", ")}`,
             log: `approvalId=${item.id}\ndecision=${decision}\nresult=applied cleanly`,
           });
         }

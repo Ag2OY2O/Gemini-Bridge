@@ -41,6 +41,11 @@ class ProtectedMCP(FastMCP):
         token = get_access_token()
         if not token:
             raise PermissionError("An authenticated connection is required.")
+        if name == "run_command" and (cancellation := getattr(self, "command_cancellation", None)):
+            request_id = self._mcp_server.request_context.request_id
+            return await cancellation.track(
+                token.subject, request_id, lambda: self.permissions.call(token.subject, name, arguments)
+            )
         return await self.permissions.call(token.subject, name, arguments)
 
 
@@ -55,7 +60,7 @@ class Permissions:
         mcp.permissions = self
         self.links = None
         self.sync_links()
-        self.store.register_catalog(self.instance, dict(projects.config, plugins=plugins.metadata), self.links)
+        self.store.register_catalog(self.instance, dict(projects.config, plugins=plugins.metadata, capabilities=plugins.capabilities), self.links)
 
         @mcp.tool()
         def approval_status(id: str) -> dict:
@@ -66,6 +71,10 @@ class Permissions:
         def cancel_approval(id: str) -> dict:
             """Cancel your pending request before the owner decides it."""
             raise RuntimeError("Requires an authenticated connection.")
+
+    @staticmethod
+    def current_call():
+        return active_call.get()
 
     def sync_links(self):
         links = self.auth.connections()
@@ -324,7 +333,7 @@ class Permissions:
                 # Legacy rows stored only the file fingerprint and support single approval.
                 expected_mode = "ask"
                 if isinstance(snapshot, dict):
-                    if snapshot.get("decision") == "allow_all":
+                    if snapshot.get("decision") in ("allow_all", "allow_similar"):
                         expected_mode = "allow"
                     expected_permissions = tuple(snapshot["permissions"])
                     expected_signature = snapshot["signature"]
@@ -394,6 +403,8 @@ class Permissions:
             await asyncio.sleep(0.3)
 
     def attach(self, app):
+        if cancellation := getattr(self.mcp, "command_cancellation", None):
+            cancellation.install(app, self.mcp.settings.streamable_http_path)
         original = app.router.lifespan_context
 
         @contextlib.asynccontextmanager

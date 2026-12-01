@@ -4,6 +4,7 @@ import codecs
 import contextvars
 import ctypes
 import hashlib
+import json
 import mimetypes
 import os
 import shlex
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import quote
 
+from mcp.server.fastmcp import Image
 from mcp.types import ToolAnnotations
 from pydantic import Field
 from starlette.responses import JSONResponse, PlainTextResponse, StreamingResponse
@@ -25,6 +27,7 @@ before_publish = contextvars.ContextVar("bridge_before_publish", default=None)
 
 READ_SIZE = 64 * 1024
 MAX_READ_BYTES = 1024 * 1024
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024
 LEAF_FLAGS = os.O_NOFOLLOW | os.O_NONBLOCK
 _LIBC = ctypes.CDLL(None, use_errno=True)
@@ -114,6 +117,44 @@ def build_path_guard(root: Path, bridge_dir: Path):
     return get_path, blocked
 
 
+def image_format(data: bytes) -> str:
+    if len(data) >= 33 and data.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"):
+        return "png"
+    if data.startswith(b"\xff\xd8\xff") and b"\xff\xd9" in data[3:]:
+        return "jpeg"
+    if (
+        len(data) >= 20
+        and data.startswith(b"RIFF")
+        and int.from_bytes(data[4:8], "little") == len(data) - 8
+        and data[8:12] == b"WEBP"
+        and data[12:16] in (b"VP8 ", b"VP8L", b"VP8X")
+    ):
+        return "webp"
+    if len(data) >= 14 and data.startswith((b"GIF87a", b"GIF89a")) and data.endswith(b";"):
+        return "gif"
+    raise ValueError("Expected a PNG, JPEG, WebP or GIF image.")
+
+
+def image_result(path: Path, max_bytes: int) -> list:
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise ValueError("Only regular images may be read.")
+    fd = os.open(path, os.O_RDONLY | LEAF_FLAGS)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("Only regular images may be read.")
+        if info.st_size > max_bytes:
+            raise ValueError("Image exceeds the byte limit.")
+        data = stream.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ValueError("Image exceeds the byte limit.")
+    fmt = image_format(data)
+    return [
+        json.dumps({"path": str(path), "format": fmt, "mime_type": f"image/{fmt}", "bytes": len(data)}),
+        Image(data=data, format=fmt),
+    ]
+
+
 def add_file_tools(
     mcp,
     root,
@@ -139,6 +180,8 @@ def add_file_tools(
         if projects is not None:
             result.update(projects.describe(project, worktree))
             result["filesystem_root"] = result["checkout"]
+        if mcp._tool_manager.get_tool("run_command"):
+            result["tools"] += " Owner-approved shell commands are also available."
         return result
 
     @mcp.tool(annotations=read_only)
@@ -190,6 +233,14 @@ def add_file_tools(
                 raise ValueError("Increase max_bytes or use base64 for this byte range.")
         return {"path": str(p), "encoding": encoding, "content": rendered,
                 "next_offset": offset + len(data) if more else None}
+
+    @mcp.tool(annotations=read_only)
+    async def read_image(
+        path: str,
+        max_bytes: Annotated[int, Field(ge=1, le=MAX_IMAGE_BYTES)] = MAX_IMAGE_BYTES,
+    ) -> list:
+        """View a project PNG, JPEG, WebP or GIF directly as an image. Limits each call to 5 MiB."""
+        return await asyncio.to_thread(image_result, get_path(path), max_bytes)
 
     @mcp.tool(annotations=mutating)
     def write_file(

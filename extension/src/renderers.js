@@ -23,6 +23,12 @@ export function describePolicySummary(rawPolicy, project, installedPlugins = [])
 
   const taskVal = (t) => policy.tasks?.[t] ?? "deny";
   const pluginVal = (k) => policy.plugins?.[k] ?? "deny";
+  const hasCommand = Object.prototype.hasOwnProperty.call(policy, "command");
+  const cmdVal = hasCommand ? policy.command : null;
+  const cmdPrefixes =
+    hasCommand && Array.isArray(policy.commandAllowPrefixes)
+      ? policy.commandAllowPrefixes.filter((p) => typeof p === "string" && p.trim())
+      : [];
 
   const allTasksAllow = taskNames.every((t) => taskVal(t) === "allow");
   const allPluginsAllow = pluginKeys.every((k) => pluginVal(k) === "allow");
@@ -33,6 +39,7 @@ export function describePolicySummary(rawPolicy, project, installedPlugins = [])
     policy.delete === "allow" &&
     policy.push === "allow" &&
     policy.power === "allow" &&
+    (!hasCommand || cmdVal === "allow") &&
     allTasksAllow &&
     allPluginsAllow
   ) {
@@ -46,11 +53,12 @@ export function describePolicySummary(rawPolicy, project, installedPlugins = [])
     };
   }
 
-  // 严格审批预设：读取允许、写入询问，且所有高危项、任务与已装插件均未设为自动放行
+  // 严格审批预设：读取允许、写入询问，且所有高危项、命令行、任务与已装插件均未设为自动放行
   const noExtraAllows =
     policy.delete !== "allow" &&
     policy.push !== "allow" &&
     policy.power !== "allow" &&
+    (!hasCommand || (cmdVal !== "allow" && cmdPrefixes.length === 0)) &&
     taskNames.every((t) => taskVal(t) !== "allow") &&
     pluginKeys.every((k) => pluginVal(k) !== "allow");
 
@@ -59,7 +67,7 @@ export function describePolicySummary(rawPolicy, project, installedPlugins = [])
       mode: "approve",
       label: "审批",
       barLabel: "审批",
-      detail: "读取自动放行；修改、任务与高危操作先弹卡片由你确认。",
+      detail: "读取自动放行；修改、命令、任务与高危操作先弹卡片由你确认。",
       elevated: false,
       autoAllows: [],
     };
@@ -68,6 +76,14 @@ export function describePolicySummary(rawPolicy, project, installedPlugins = [])
   const autoAllows = [];
   let hasHighRiskAllow = false;
   if (policy.write === "allow") autoAllows.push("修改");
+  if (hasCommand && cmdVal === "allow") {
+    autoAllows.push("命令行");
+    hasHighRiskAllow = true;
+  } else if (hasCommand && cmdVal === "ask" && cmdPrefixes.length > 0) {
+    autoAllows.push(
+      cmdPrefixes.length === 1 ? `${cmdPrefixes[0]} 命令` : `${cmdPrefixes[0]} 等 ${cmdPrefixes.length} 类命令`
+    );
+  }
   if (policy.delete === "allow") {
     autoAllows.push("删除");
     hasHighRiskAllow = true;
@@ -144,11 +160,13 @@ const CORE_ACTION_LABELS = {
   delete: "删除文件",
   push: "Git 推送",
   power: "电源控制",
+  command: "运行命令行",
   "policy.save": "保存权限配置",
 
   file_access_scope: "查看项目工作区概览",
   list_directory: "浏览目录",
   read_file: "读取文件",
+  read_image: "查看项目图片",
   read_lines: "按行读取代码",
   read_project_files: "批量读取项目文件",
   search_files: "搜索文件与代码",
@@ -165,12 +183,31 @@ const CORE_ACTION_LABELS = {
   run_task: "运行项目预设任务",
   task_status: "查看任务日志与状态",
   cancel_task: "取消运行中的任务",
+  run_command: "运行命令行",
+  command_status: "查看命令日志与状态",
+  stop_command: "停止运行中的命令",
   shutdown_pc: "关机（影响整台电脑）",
   suspend_pc: "待机 / 睡眠（影响整台电脑）",
   power_status: "查询电源倒计时状态",
   cancel_power_request: "取消电源操作请求",
   approval_status: "查询审批进度",
   cancel_approval: "取消待审批请求",
+};
+
+// 常见官方可选插件工具的中文显示兜底（仅用于展示已有事件/审批，绝不主动暴露未安装插件开关）
+const KNOWN_PLUGIN_ACTION_LABELS = {
+  web_screenshot: "本机网页截图检查",
+  web_open: "打开本机网页预览会话",
+  web_interact: "本机网页交互与截图",
+  web_close: "关闭本机网页预览会话",
+  run_godot: "启动 Godot 游戏窗口",
+  get_godot_logs: "查看 Godot 运行日志",
+  stop_godot: "关闭 Godot 游戏窗口",
+  capture_screenshot: "截取游戏画面",
+  godot_input: "发送游戏按键操作",
+  run_godot_sequence: "执行游戏按键并截图",
+  godot_runtime: "读取 Godot 运行时诊断",
+  capture_clip: "录制游戏短动图与连拍",
 };
 
 const HIGH_RISK_CORE = new Set([
@@ -187,6 +224,7 @@ export function formatAction(action, actionLabel = "") {
   if (actionLabel) return String(actionLabel);
   if (!action) return "未知操作";
   if (CORE_ACTION_LABELS[action]) return CORE_ACTION_LABELS[action];
+  if (KNOWN_PLUGIN_ACTION_LABELS[action]) return KNOWN_PLUGIN_ACTION_LABELS[action];
   if (action.startsWith("task:")) return `预设任务 · ${action.slice(5)}`;
   if (action.startsWith("plugin:")) return `插件操作 · ${action.slice(7)}`;
   return action;
@@ -216,6 +254,7 @@ const ACTIVITY_STATUS_META = {
   failed: { label: "失败", tone: "deny" },
   denied: { label: "已拦截 / 拒绝", tone: "deny" },
   cancelled: { label: "已取消", tone: "neutral" },
+  interrupted: { label: "已中断", tone: "neutral" },
   expired: { label: "已过期", tone: "neutral" },
   stale: { label: "已失效", tone: "neutral" },
 };
@@ -523,7 +562,16 @@ export function renderApprovalsPanel(container, state, handlers) {
       bodyTarget.append(el("p", { class: "approval-impact", text: item.impact }));
     }
 
-    if (Array.isArray(item.targets) && item.targets.length > 0) {
+    if (typeof item.command === "string" && item.command.trim()) {
+      const cmdBox = el("div", { class: "cmd-code-box" }, [
+        el("div", { class: "cmd-code-line" }, [
+          el("span", { class: "cmd-code-prompt", text: "$", "aria-hidden": "true" }),
+          el("span", { text: item.command }),
+        ]),
+        item.cwd ? el("div", { class: "cmd-code-cwd", text: `目录：${item.cwd}` }) : null,
+      ]);
+      bodyTarget.append(cmdBox);
+    } else if (Array.isArray(item.targets) && item.targets.length > 0) {
       const ul = el("ul", { class: "target-list", "aria-label": "目标路径或对象" });
       for (const t of item.targets) {
         ul.append(el("li", { text: t }));
@@ -557,14 +605,88 @@ export function renderApprovalsPanel(container, state, handlers) {
       });
       allowOnceBtn.addEventListener("click", () => handlers.onDecideApproval(item.id, "allow_once"));
 
-      const allowAllBtn = el("button", {
-        type: "button",
-        class: "btn btn-tonal",
-        disabled: busy,
-        title: "批准本次，并将该项目对应的此类权限设为「允许」（高危操作独立管控，不连带放开其他权限）",
-        text: "允许全部",
-      });
-      allowAllBtn.addEventListener("click", () => handlers.onDecideApproval(item.id, "allow_all"));
+      const rawAllowOpts = Array.isArray(item.allowOptions)
+        ? item.allowOptions.filter((o) => o && typeof o.decision === "string" && typeof o.label === "string")
+        : [];
+      let allowMultiNode;
+      if (rawAllowOpts.length >= 2) {
+        const chosen = state.allowChoiceById?.get(item.id);
+        const selectedOpt = rawAllowOpts.find((o) => o.decision === chosen) || rawAllowOpts[0];
+        const menuOpen = state.allowMenuItemId === item.id;
+        const mainBtn = el("button", {
+          type: "button",
+          class: "split-btn-main",
+          disabled: busy,
+          title: selectedOpt.hint || selectedOpt.label,
+          text: selectedOpt.label,
+        });
+        mainBtn.addEventListener("click", () => handlers.onDecideApproval(item.id, selectedOpt.decision));
+        const caretBtn = el("button", {
+          type: "button",
+          class: "split-btn-caret",
+          disabled: busy,
+          title: "切换放行范围（同类命令 / 所有命令）",
+          "aria-label": "切换放行范围",
+          "aria-haspopup": "menu",
+          "aria-expanded": String(menuOpen),
+          text: menuOpen ? "▴" : "▾",
+        });
+        caretBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          handlers.onToggleAllowMenu?.(item.id);
+        });
+        const splitWrap = el("div", { class: "split-btn-wrap" }, [
+          el("div", { class: "split-btn" }, [mainBtn, caretBtn]),
+        ]);
+        if (menuOpen) {
+          const menu = el("div", { class: "split-menu", role: "menu", "aria-label": "放行范围" });
+          for (const opt of rawAllowOpts) {
+            const picked = opt.decision === selectedOpt.decision;
+            const optBtn = el(
+              "button",
+              {
+                type: "button",
+                class: "split-opt",
+                role: "menuitemradio",
+                "aria-checked": String(picked),
+              },
+              [
+                el("span", { class: "split-opt-body" }, [
+                  el("span", { class: "split-opt-title", text: opt.label }),
+                  opt.hint ? el("span", { class: "split-opt-hint", text: opt.hint }) : null,
+                ]),
+                picked ? el("span", { class: "split-opt-check", text: "✓" }) : null,
+              ]
+            );
+            optBtn.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              handlers.onPickAllowOption?.(item.id, opt.decision);
+            });
+            menu.append(optBtn);
+          }
+          splitWrap.append(menu);
+        }
+        allowMultiNode = splitWrap;
+      } else if (rawAllowOpts.length === 1) {
+        const onlyOpt = rawAllowOpts[0];
+        allowMultiNode = el("button", {
+          type: "button",
+          class: "btn btn-tonal",
+          disabled: busy,
+          title: onlyOpt.hint || onlyOpt.label,
+          text: onlyOpt.label,
+        });
+        allowMultiNode.addEventListener("click", () => handlers.onDecideApproval(item.id, onlyOpt.decision));
+      } else {
+        allowMultiNode = el("button", {
+          type: "button",
+          class: "btn btn-tonal",
+          disabled: busy,
+          title: "批准本次，并将该项目对应的此类权限设为「允许」（高危操作独立管控，不连带放开其他权限）",
+          text: "允许全部",
+        });
+        allowMultiNode.addEventListener("click", () => handlers.onDecideApproval(item.id, "allow_all"));
+      }
 
       const denyBtn = el("button", {
         type: "button",
@@ -574,7 +696,7 @@ export function renderApprovalsPanel(container, state, handlers) {
       });
       denyBtn.addEventListener("click", () => handlers.onDecideApproval(item.id, "deny"));
 
-      foot.append(el("div", { class: "btn-group" }, [allowOnceBtn, allowAllBtn, denyBtn]));
+      foot.append(el("div", { class: "btn-group" }, [allowOnceBtn, allowMultiNode, denyBtn]));
     } else if (item.status === "running") {
       foot.append(
         el("div", { class: "running-inline", role: "status", "aria-live": "polite" }, [
@@ -860,7 +982,8 @@ export function renderPermissionsPanel(container, state, handlers) {
     );
   }
 
-  const baseGroup = el("section", { class: "policy-group", "aria-label": "基础读写权限" }, [
+  const hasCommandCap = Boolean(dash.capabilities?.command || Object.prototype.hasOwnProperty.call(draft, "command"));
+  const baseRows = [
     el("div", { class: "policy-group-head", text: `项目基础权限 · ${project.id}（v${state.policyRevision}）` }),
     renderPolicyRow({
       name: "读取文件与代码搜索",
@@ -876,7 +999,42 @@ export function renderPermissionsPanel(container, state, handlers) {
       disabled: controlsDisabled,
       onChange: (v, focus) => handlers.onChangePolicyField("write", v, focus),
     }),
-  ]);
+  ];
+  if (hasCommandCap) {
+    baseRows.push(
+      renderPolicyRow({
+        name: "运行命令行",
+        desc: "以当前系统账号权限执行终端命令（支持按同类或全部放行，可触及项目外路径）",
+        warn: draft.command === "allow",
+        value: draft.command ?? "deny",
+        disabled: controlsDisabled,
+        onChange: (v, focus) => handlers.onChangePolicyField("command", v, focus),
+      })
+    );
+    const prefixes = Array.isArray(draft.commandAllowPrefixes)
+      ? draft.commandAllowPrefixes.filter((p) => typeof p === "string" && p.trim())
+      : [];
+    if (prefixes.length > 0 && draft.command === "ask") {
+      baseRows.push(
+        el("div", { class: "prefix-bar", "aria-label": "已放行的同类命令" }, [
+          el("span", { class: "prefix-label", text: "已放行同类：" }),
+          ...prefixes.map((prefix) => {
+            const delBtn = el("button", {
+              type: "button",
+              class: "prefix-del",
+              disabled: controlsDisabled,
+              title: `撤销始终允许 ${prefix}`,
+              "aria-label": `撤销始终允许 ${prefix}`,
+              text: "×",
+            });
+            delBtn.addEventListener("click", () => handlers.onRemoveCommandPrefix?.(prefix));
+            return el("span", { class: "prefix-chip" }, [el("span", { text: prefix }), delBtn]);
+          }),
+        ])
+      );
+    }
+  }
+  const baseGroup = el("section", { class: "policy-group", "aria-label": "基础读写权限" }, baseRows);
   container.append(baseGroup);
 
   const taskGroup = el("section", { class: "policy-group", "aria-label": "项目预设任务权限" }, [

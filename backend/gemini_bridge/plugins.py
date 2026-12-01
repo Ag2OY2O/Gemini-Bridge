@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from importlib.metadata import entry_points
 import re
 
+from .files import write_bytes_atomic
+
 
 @dataclass(frozen=True)
 class PluginTool:
@@ -12,15 +14,21 @@ class PluginTool:
 
 
 class PluginContext:
-    def __init__(self, mcp, projects, state, auth):
+    def __init__(self, mcp, projects, state, auth, *, write_bytes=write_bytes_atomic):
         self.mcp = mcp
         self.projects = projects
         self.state = state
         self.auth = auth
+        self.write_bytes = write_bytes
+        self.capabilities = {}
         self.tools = {}
         self.download_roots = {}
         self.cleanup = []
+        self.shutdown = []
         self.metadata = []
+
+    def current_call(self):
+        return self.mcp.permissions.current_call()
 
     def register_tools(self, tools, resolver, *, on_result=None, protects_publish=()):
         for name in tools:

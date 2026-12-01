@@ -60,6 +60,43 @@ def authenticate(http, base, cli):
     return grant.json()["access_token"]
 
 
+async def verify_command_cancellation(base, project, tokens, native):
+    request_id = "foreground-fixture"
+    call = {
+        "jsonrpc": "2.0", "id": request_id, "method": "tools/call",
+        "params": {"name": "run_command", "arguments": {
+            "command": "printf started > cancel-start; sleep 2; printf late > cancel-late",
+        }},
+    }
+    notice = {
+        "jsonrpc": "2.0", "method": "notifications/cancelled",
+        "params": {"requestId": request_id},
+    }
+    async with httpx.AsyncClient(base_url=base, trust_env=False,
+                                 headers={"Accept": "application/json, text/event-stream"}) as client:
+        auth = {"Authorization": f"Bearer {tokens[0]}"}
+        pending = asyncio.create_task(client.post("/mcp", json=call, headers=auth))
+        try:
+            async with asyncio.timeout(5):
+                while not (project / "cancel-start").exists() and not pending.done():
+                    await asyncio.sleep(0.02)
+            assert (project / "cancel-start").is_file() and not pending.done()
+            assert (await client.post("/mcp", json=notice)).status_code == 401
+            unrelated = await client.post("/mcp", json=notice, headers={"Authorization": f"Bearer {tokens[1]}"})
+            assert unrelated.status_code == 202 and not pending.done()
+            assert (await client.post("/mcp", json=notice, headers=auth)).status_code == 202
+            result = (await pending).json()
+            assert result["result"]["isError"], result
+            await asyncio.sleep(2.1)
+            assert not (project / "cancel-late").exists()
+            summary = native("dashboard.get")["lastToolCall"]
+            assert summary["action"] == "run_command" and summary["status"] == "interrupted", summary
+        finally:
+            if not pending.done():
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
+
+
 async def smoke(folder, mode, record):
     home = folder / "home"
     home.mkdir()
@@ -161,6 +198,7 @@ async def smoke(folder, mode, record):
             policy = dict.fromkeys(KEYS, "deny")
             policy.update(connectionId=identity, read="allow", write="ask", tasks={"check": "allow"},
                           plugins={"godot": "ask"} if mode == "godot" else {})
+            policy.update(command="ask", commandAllowPrefixes=[])
             native("policy.save", projectId="demo", policy=policy, revision=0)
             native("policy.save", error="revision_conflict", projectId="demo", policy=policy, revision=0)
             native("policy.save", error="invalid_policy", projectId="demo",
@@ -257,6 +295,9 @@ async def smoke(folder, mode, record):
                             assert http.get(clip["animation"]["download_url"]).status_code == 200
                     finally:
                         await call("stop_godot", session_id=session_id)
+            revision = native("dashboard.get")["policies"][0]["revision"]
+            native("policy.save", projectId="demo", policy=dict(policy, command="allow"), revision=revision)
+            await verify_command_cancellation(base, project, tokens, native)
             if mode == "godot":
                 proc.terminate()
                 proc.wait(timeout=10)

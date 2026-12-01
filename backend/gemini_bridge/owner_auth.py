@@ -1,3 +1,4 @@
+from contextlib import closing, contextmanager
 import hashlib
 import json
 import re
@@ -43,13 +44,18 @@ class OwnerAuth:
         self.resource = issuer + "/mcp"
         self.scope_hint = scope_hint
         self.ticket_binding = None
-        with self.db() as db:
+        with self.tx() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS records(
                 kind TEXT, k TEXT, client TEXT, expiry INTEGER, data TEXT,
                 PRIMARY KEY(kind,k))""")
 
     def db(self):
         return sqlite3.connect(self.database, timeout=5)
+
+    @contextmanager
+    def tx(self):
+        with closing(self.db()) as db, db:
+            yield db
 
     @staticmethod
     def put(db, kind, key, client, ttl, data):
@@ -66,7 +72,7 @@ class OwnerAuth:
             raise RegistrationError("invalid_redirect_uri", "OAuth redirect is not permitted.")
         if info.client_id is None:
             raise RegistrationError("invalid_client_metadata")
-        with self.db() as db:
+        with self.tx() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("DELETE FROM records WHERE expiry<=?", (int(time.time()),))
             if db.execute("SELECT count(*) FROM records WHERE kind='client'").fetchone()[0] >= 256:
@@ -74,7 +80,7 @@ class OwnerAuth:
             self.put(db, "client", info.client_id, info.client_id, 365 * 86400, info.model_dump_json())
 
     async def get_client(self, client_id):
-        with self.db() as db:
+        with self.tx() as db:
             row = self.get(db, "client", client_id)
         return OAuthClientInformationFull.model_validate_json(row[0]) if row else None
 
@@ -84,7 +90,7 @@ class OwnerAuth:
         if params.scopes and set(params.scopes) != {SCOPE}:
             raise AuthorizeError("invalid_scope")
         ticket = secrets.token_urlsafe(24)
-        with self.db() as db:
+        with self.tx() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("DELETE FROM records WHERE expiry<=?", (int(time.time()),))
             if db.execute("SELECT count(*) FROM records WHERE kind='pending'").fetchone()[0] >= 64:
@@ -100,7 +106,7 @@ class OwnerAuth:
         if not TICKET.fullmatch(ticket):
             return False
         key = digest(ticket)
-        with self.db() as db:
+        with self.tx() as db:
             db.execute("BEGIN IMMEDIATE")
             row = self.get(db, "pending", key)
             if not row:
@@ -120,7 +126,7 @@ class OwnerAuth:
         if not TICKET.fullmatch(ticket):
             return HTMLResponse("Invalid request.", 404, headers)
         key = digest(ticket)
-        with self.db() as db:
+        with self.tx() as db:
             db.execute("BEGIN IMMEDIATE")
             row = self.get(db, "pending", key)
             if not row:
@@ -160,7 +166,7 @@ class OwnerAuth:
         )
 
     async def load_authorization_code(self, client, authorization_code):
-        with self.db() as db:
+        with self.tx() as db:
             row = self.get(db, "code", digest(authorization_code))
         code = AuthorizationCode.model_validate_json(row[0]) if row else None
         return code if code and code.client_id == client.client_id and code.resource in (None, self.resource) else None
@@ -179,7 +185,7 @@ class OwnerAuth:
         return OAuthToken(access_token=access, refresh_token=refresh, expires_in=1800, scope=SCOPE)
 
     async def exchange_authorization_code(self, client, authorization_code):
-        with self.db() as db:
+        with self.tx() as db:
             db.execute("BEGIN IMMEDIATE")
             cursor = db.execute("DELETE FROM records WHERE kind='code' AND k=? AND expiry>?",
                                 (authorization_code.code, int(time.time())))
@@ -188,7 +194,7 @@ class OwnerAuth:
             return self.issue(db, client.client_id)
 
     async def load_refresh_token(self, client, refresh_token):
-        with self.db() as db:
+        with self.tx() as db:
             row = self.get(db, "refresh", digest(refresh_token))
         token = RefreshToken.model_validate_json(row[0]) if row else None
         if token and token.client_id == client.client_id and str(token.resource) == self.resource:
@@ -197,7 +203,7 @@ class OwnerAuth:
     async def exchange_refresh_token(self, client, refresh_token, scopes):
         if scopes and set(scopes) != {SCOPE}:
             raise TokenError("invalid_scope")
-        with self.db() as db:
+        with self.tx() as db:
             db.execute("BEGIN IMMEDIATE")
             if not self.get(db, "refresh", digest(refresh_token.token)):
                 raise TokenError("invalid_grant")
@@ -210,7 +216,7 @@ class OwnerAuth:
         return "link-" + digest(self.issuer + "/" + refresh_key)[:32]
 
     def connections(self):
-        with self.db() as db:
+        with self.tx() as db:
             rows = db.execute("""SELECT k FROM records WHERE kind='refresh' AND expiry>? AND json_extract(data,'$.resource')=?""",
                               (time.time(), self.resource)).fetchall()
         result = {}
@@ -220,19 +226,19 @@ class OwnerAuth:
         return result
 
     async def load_access_token(self, token):
-        with self.db() as db:
+        with self.tx() as db:
             row = self.get(db, "access", digest(token))
         access = AccessToken.model_validate_json(row[0]) if row else None
         return access if access and str(access.resource) == self.resource else None
 
     async def revoke_token(self, token):
-        with self.db() as db:
+        with self.tx() as db:
             db.execute("DELETE FROM records WHERE client=? AND kind IN ('access','refresh','code','pending')",
                        (token.client_id,))
 
     def purge_expired(self) -> int:
         """Delete expired records from SQLite and return removed row count."""
-        with self.db() as db:
+        with self.tx() as db:
             db.execute("BEGIN IMMEDIATE")
             cursor = db.execute("DELETE FROM records WHERE expiry<=?", (int(time.time()),))
             return cursor.rowcount
@@ -241,7 +247,7 @@ class OwnerAuth:
         if self.ticket_binding:
             payload["binding"] = self.ticket_binding(payload["path"])
         ticket = secrets.token_urlsafe(32)
-        with self.db() as db:
+        with self.tx() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("DELETE FROM records WHERE expiry<=?", (int(time.time()),))
             if db.execute("SELECT count(*) FROM records WHERE kind=?", (kind,)).fetchone()[0] >= 64:
@@ -255,7 +261,7 @@ class OwnerAuth:
         return self._consume_key(kind, digest(ticket))
 
     def _consume_key(self, kind, key):
-        with self.db() as db:
+        with self.tx() as db:
             db.execute("BEGIN IMMEDIATE")
             row = self.get(db, kind, key)
             db.execute("DELETE FROM records WHERE kind=? AND k=?", (kind, key))

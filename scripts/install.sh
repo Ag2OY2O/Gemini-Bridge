@@ -13,16 +13,18 @@ destination=${GEMINI_BRIDGE_INSTALL_DIR:-$default_install}
 bin_dir=${GEMINI_BRIDGE_BIN_DIR:-$HOME/.local/bin}
 venv="$destination/venv"
 install_godot=false
+install_web=false
 host_args=(install-host)
 while (($# > 0)); do
     case "$1" in
         --godot) install_godot=true; shift ;;
+        --web) install_web=true; shift ;;
         --chrome-id)
             if (($# < 2)); then echo "--chrome-id requires an ID." >&2; exit 1; fi
             host_args+=("$1" "$2")
             shift 2 ;;
         --help)
-            printf 'Usage: bash scripts/install.sh [--godot] [--chrome-id EXTENSION_ID]\n'
+            printf 'Usage: bash scripts/install.sh [--godot] [--web] [--chrome-id EXTENSION_ID]\n'
             exit ;;
         *) echo "Unknown argument: $1" >&2; exit 1 ;;
     esac
@@ -35,6 +37,9 @@ packages=("$repo/backend")
 if $install_godot; then
     packages+=("$repo/plugins/godot")
 fi
+if $install_web; then
+    packages+=("$repo/plugins/web")
+fi
 if command -v uv >/dev/null 2>&1; then
     if [[ ! -x "$venv/bin/python" ]]; then
         uv venv --python "$python" "$venv"
@@ -45,6 +50,10 @@ else
         "$python" -m venv "$venv"
     fi
     "$venv/bin/python" -m pip install "${packages[@]}"
+fi
+
+if $install_web && [[ -z "${GEMINI_BRIDGE_WEB_BROWSER_BIN:-}" ]]; then
+    "$venv/bin/python" -m playwright install chromium --only-shell
 fi
 
 command_path="$bin_dir/gemini-bridge"

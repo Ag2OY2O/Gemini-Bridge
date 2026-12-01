@@ -47,6 +47,9 @@
   "registry": "ready",
   "enforcement": "active",
   "mode": "local",
+  "capabilities": {
+    "command": true
+  },
   "plugins": [
     {
       "id": "godot",
@@ -70,6 +73,8 @@
         "delete": "ask",
         "push": "deny",
         "power": "deny",
+        "command": "ask",
+        "commandAllowPrefixes": ["npm", "pytest"],
         "tasks": { "test": "allow", "lint": "ask" },
         "plugins": { "godot": "ask" }
       }
@@ -142,9 +147,15 @@
 - `actionLabel` 与 `risk`（`"normal" | "high"`）为可选字段，缺省时前端按 `action` 自动映射。
 
 ### 2.4 `approvals.decide`
-请求：`{ "v": 1, "op": "approvals.decide", "id": "apr_xxx", "decision": "allow_once" | "allow_all" | "deny" | "cancel" }`
-- `allow_all` 在同一 SQLite 事务内批准当前请求并把对应的权限键（含插件权限键或单个任务名）设为 `allow`，同时使同版本其他旧待审请求变为 `stale`；高危权限仍独立隔离。
+请求：`{ "v": 1, "op": "approvals.decide", "id": "apr_xxx", "decision": "allow_once" | "allow_similar" | "allow_all" | "deny" | "cancel" }`
+- `allow_similar`（仅用于可安全提取单一命令前缀的 `run_command` 审批）：在同一 SQLite 事务内批准当前请求，并将该命令前缀（如 `"npm"`）加入项目策略的 `commandAllowPrefixes`（保持 `command: "ask"`），使同版本其他旧待审请求变为 `stale`。若审批属于含管道/串联/子 shell 的复合命令，后端不提供 `allow_similar` 选项（仅允许 `allow_once` 或 `allow_all`）。
+- `allow_all` 在同一 SQLite 事务内批准当前请求并把对应的权限键（含 `command`、插件权限键或单个任务名）设为 `allow`，同时使同版本其他旧待审请求变为 `stale`；高危权限仍独立隔离。
 - 常见错误码：`already_decided`、`revision_conflict`、`approval_refresh_required`。
+
+> `approvals.list` 中每条 `run_command` 待审批项可附带可选字段：
+> - `command`（字符串，原始命令文本，前端用于代码块高亮展示）
+> - `cwd`（字符串，执行目录）
+> - `allowOptions`（可选数组，如 `[{"decision":"allow_similar","label":"允许同类 (npm)","prefix":"npm"},{"decision":"allow_all","label":"允许所有命令"}]`），前端据此在「允许全部」位置渲染极简分裂切换按钮（默认选 `allow_similar`，点击箭头可在「允许同类」与「允许所有命令」之间一键切换）。
 
 ### 2.5 `activity.list`
 请求：`{ "v": 1, "op": "activity.list", "cursor": null }`
@@ -153,18 +164,49 @@
 
 ---
 
-## 3. 后端可选插件扩展点（Godot 解耦规范）
+## 3. 后端核心看图能力与可选插件扩展点
 
-核心包 `gemini-bridge` **不依赖、也不内置** 特定领域（如 Godot 等）的扩展代码。插件通过 Python entry point 组 `gemini_bridge.plugins`（或显式 `--plugin` / 配置文件启用列表）注册：
+核心包 `gemini-bridge` **不依赖、也不内置** 特定领域（如 Godot、Web 预览等）的扩展代码。
+
+### 3.1 核心只读多模态看图（`read_image`）
+- 归属核心文件工具与 `read` 权限，不引入额外浏览器或重型依赖；
+- 通过项目路径守卫校验目标为项目内普通文件，按文件头魔数校验格式（PNG / JPEG / WebP / GIF）并限制单次字节上限（默认 ≤ 5 MiB）；
+- 返回 `[json_metadata, Image(data, format)]` MCP 原生图片块，供 Gemini 直接查看项目内设计稿、图表或脚本生成的截图。
+
+### 3.2 核心通用命令行执行（`run_command` / `command_status` / `stop_command`）
+- 默认启用（无需额外启动参数），归属核心权限键 `command`（三态：`deny` / `ask` / `allow`）与按项目保存的同类白名单数组 `commandAllowPrefixes`（如 `["npm", "pytest"]`）；
+- **工具集（3 个）**：
+  - `run_command(command, cwd=".", timeout_seconds=60, background=False, project=None, worktree=None)`：在指定项目（或其子目录 `cwd`）内执行命令行。短命令在超时前结束时直接同步返回 `exit_code`、`stdout_tail`、`stderr_tail`、`elapsed_seconds`；若 `background=True` 或超过等待时间仍在运行（如 `npm run dev`），自动保留为后台进程并返回 `job_id`；
+  - `command_status(job_id, tail_bytes=8000)`：只读查询运行状态、退出码与最新输出日志；
+  - `stop_command(job_id)`：终止该命令的进程会话并保留最后日志。命令及仍在该会话内的子进程会一并停止。
+- 前台命令尚未返回时，同一连接发出的 MCP 取消通知会按请求 ID 停止该命令。已返回后台作业号的命令通过 `stop_command` 停止。
+- **权限与风险判定**：
+  - 常规「审批」预设对应 `command: "ask"`（`commandAllowPrefixes: []`）；「完全放开」预设对应 `command: "allow"`；
+  - 项目决定授权归属和初始目录。命令以本机账号运行，可访问该账号有权访问的项目外文件和系统资源。已授权作业的状态和停止操作只对原连接开放。
+  - 当 `command == "ask"` 时：若为不含管道/串联/子 shell（`|`、`&&`、`||`、`;`、`` ` ``、`$()`、重定向）的简单命令，后端提取规范化主命令前缀（如 `npm`、`pytest`、`python3`）；若前缀已在 `commandAllowPrefixes` 中则直接放行，否则生成审批卡并附带 `command`、`cwd` 与 `allowOptions: [{decision:"allow_similar", label:"允许同类 (<prefix>)", prefix}, {decision:"allow_all", label:"允许所有命令"}]`；
+  - 若为复合命令（含管道/串联等），后端不提供 `allow_similar`，仅提供 `allow_once` 与 `allow_all`；
+  - 若命中明显高危命令模式（如 `rm -rf`、`sudo`、`curl ... | sh`、`mkfs`/`dd`/`shutdown`/`reboot`/`git push --force`），后端仍允许用户自行决策，但需标记 `risk: "high"`（前端以珊瑚红高危光晕提醒）且默认不纳入 `allow_similar` 自动放行。
+- **向后兼容**：后端在 `dashboard.get` 返回 `capabilities: { "command": true }`；前端仅在检测到 `capabilities.command === true`（或现有策略含 `command` 键）时在 `policy.save` 中携带 `command` / `commandAllowPrefixes` 并在设置抽屉展示对应控件，确保兼容旧版本机宿主。
+
+### 3.3 插件注册规范（`gemini_bridge.plugins`）
+插件通过 Python entry point 组 `gemini_bridge.plugins`（或显式 `--plugin` / 配置文件启用列表）注册：
 
 1. 每个插件暴露注册对象，声明：
    - 元数据：`id`、`name`、`description`、`permission_key`、`risk`（`"normal" | "high"`）；
    - 工具注册回调 `register_tools(ctx)`：向 MCP 注册工具并声明每个工具对应的权限键与作用域解析器；
-   - 可选票据/额外允许目录钩子（例如 Godot 插件的临时截图下载目录）与定期清理回调。
-2. 卸载或未启用 Godot 插件时：
-   - 核心服务正常启动、MCP 工具列表不含 Godot 工具、`dashboard.get` 的 `plugins` 不含 Godot、核心测试全部通过。
+   - 可选票据/额外允许目录钩子（例如临时截图下载目录）与定期清理回调。
+2. 卸载或未启用可选插件时：
+   - 核心服务正常启动、MCP 工具列表不含对应插件工具、`dashboard.get` 的 `plugins` 不含该插件、核心测试全部通过。
 3. 启用 `plugins/godot` 插件时：
-   - `dashboard.get` 自动上报 `godot` 插件分组，前端「更多设置」自动渲染 `Godot 试玩与诊断` 三态开关，权限策略写入 `policy.plugins.godot` 并走同一套审批引擎。
+   - `dashboard.get` 自动上报 `godot` 插件分组，前端「更多设置」自动渲染对应三态开关，权限策略写入 `policy.plugins.godot` 并走同一套审批引擎。
+4. 启用 `plugins/web`（本机 Web 预览与截图）插件时：
+   - 元数据：`id: "web"`、`permissionKey: "web"`、`risk: "normal"`，`name` 建议为 `"Web 预览与截图"`；
+   - 工具集（4 个）：`web_screenshot`（一次性截图与报错诊断）、`web_open`（启动本机会话）、`web_interact`（批量执行点击/输入/滚动/切视口/跳转等动作并截图）、`web_close`（关闭会话）；
+   - 安全边界：
+     - **严格仅限本机回环**：导航、跳转及默认网络请求仅放行 `http://127.0.0.1[:port]`、`http://localhost[:port]`、`http://[::1][:port]`，严禁 `file://`、局域网/公网/云元数据 IP 与跨回环重定向；
+     - **按项目鉴权与写保护**：所有会话必须绑定已登记项目并检查 `plugin:web` 权限；若指定 `save_path` 写入项目文件，必须同时校验 `write` 权限与路径守卫；
+     - **无痕隔离与非阻塞**：使用独立无头浏览器上下文（不接触用户日常浏览器配置），限制并发会话数与空闲超时自动清理，且全程异步执行不阻塞 `/healthz` 与灵动岛状态查询；
+     - **统一诊断输出**：返回 `[json_summary, Image(data, format)]`，摘要包含 `final_url`、`title`、`status`、`viewport`、`console_errors`、`page_errors`、`failed_requests` 与临时截图信息。
 
 ---
 

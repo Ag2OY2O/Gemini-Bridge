@@ -7,6 +7,8 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
+from .command_policy import command_approval, command_prefix, valid_prefixes
+
 MODES = {"allow", "ask", "deny"}
 KEYS = {"read", "write", "delete", "push", "power"}
 TTL = 600
@@ -126,16 +128,20 @@ class Store:
         ).fetchone()
         return (row[0], json.loads(row[1])) if row else (0, {})
 
-    def save(self, project, policy, revision, projects, plugins):
+    def save(self, project, policy, revision, projects, plugins, *, commands=False):
         if not isinstance(project, str) or project not in projects or not isinstance(policy, dict):
             raise Problem("invalid_policy", "Unknown project or invalid policy.")
         tasks = policy.get("tasks")
         plugin_modes = policy.get("plugins")
+        required = KEYS | {"tasks", "plugins", "connectionId"}
+        allowed = required | ({"command", "commandAllowPrefixes"} if commands else set())
         if (
-            set(policy) != KEYS | {"tasks", "plugins", "connectionId"}
+            not required <= set(policy) <= allowed
             or type(revision) is not int
             or not isinstance(policy["connectionId"], str)
             or any(policy[k] not in MODES for k in KEYS)
+            or ("command" in policy and policy["command"] not in MODES)
+            or ("commandAllowPrefixes" in policy and not valid_prefixes(policy["commandAllowPrefixes"]))
             or not isinstance(tasks, dict)
             or set(tasks) - set(projects[project]["tasks"])
             or any(v not in MODES for v in tasks.values())
@@ -148,8 +154,13 @@ class Store:
         with self.tx() as db:
             if not db.execute("SELECT 1 FROM current_links WHERE cid=?", (cid,)).fetchone():
                 raise Problem("unknown_connection", "Unknown connection.")
-            if self.policy(db, cid, project)[0] != revision:
+            saved_revision, previous = self.policy(db, cid, project)
+            if saved_revision != revision:
                 raise Problem("revision_conflict", "权限已被修改，请刷新后再保存。")
+            policy = dict(policy)
+            if commands:
+                policy.setdefault("command", previous.get("command", "ask"))
+                policy.setdefault("commandAllowPrefixes", previous.get("commandAllowPrefixes", []))
             db.execute(
                 "INSERT OR REPLACE INTO policies VALUES (?,?,?,?)",
                 (cid, project, revision + 1, json.dumps(policy)),
@@ -231,7 +242,7 @@ class Store:
 
     @staticmethod
     def item(row):
-        return {
+        item = {
             "id": row["id"],
             "connectionId": row["cid"],
             "source": row["label"],
@@ -244,10 +255,15 @@ class Store:
             "expiresAt": stamp(row["expires"]),
             "status": "running" if row["status"] == "approved" else row["status"],
         }
+        if row["action"] == "run_command" and row["args"]:
+            args = json.loads(row["args"])
+            item.update(command_approval(args["command"], item["targets"][0]))
+        return item
 
     def decide(self, aid, decision, cid=None, *, instance=None):
         state = {
             "allow_once": "approved",
+            "allow_similar": "approved",
             "allow_all": "approved",
             "deny": "denied",
             "cancel": "cancelled",
@@ -266,15 +282,15 @@ class Store:
                 state == "cancelled" and row["status"] == "approved"
             ):
                 raise Problem("already_decided", "审批已处理或过期。")
-            if decision == "allow_all":
-                self.allow_all(db, row, instance)
+            if decision in ("allow_all", "allow_similar"):
+                self.allow_all(db, row, instance, decision)
             elif state == "approved":
                 db.execute("UPDATE approvals SET status=? WHERE id=?", (state, aid))
             else:
                 self.finish(db, row, state, "请求已拒绝。" if state == "denied" else "请求已取消。")
             return self.item(db.execute(query, (aid,)).fetchone())
 
-    def allow_all(self, db, row, instance):
+    def allow_all(self, db, row, instance, decision="allow_all"):
         aid, cid, project = row["id"], row["cid"], row["project"]
         if row["instance"] != instance or not db.execute(
             "SELECT 1 FROM current_links WHERE instance=? AND cid=?", (instance, cid)
@@ -293,30 +309,51 @@ class Store:
             )
 
         changed = []
-        for permission in dict.fromkeys(snapshot["permissions"]):
-            if permission.startswith("task:"):
-                modes, key = policy["tasks"], permission[5:]
-            elif permission.startswith("plugin:"):
-                modes, key = policy["plugins"], permission[7:]
-            elif permission in KEYS:
-                modes, key = policy, permission
+        if row["action"] == "run_command":
+            command = json.loads(row["args"])["command"]
+            policy = {
+                **dict.fromkeys(KEYS, "deny"), "connectionId": cid, "tasks": {},
+                "plugins": {}, "command": "ask", "commandAllowPrefixes": [], **policy,
+            }
+            if policy["command"] != "ask":
+                raise Problem("revision_conflict", "命令行权限已变化，请重新发起请求。")
+            if decision == "allow_similar":
+                prefix = command_prefix(command)
+                prefixes = policy["commandAllowPrefixes"]
+                if prefix is None or prefix in prefixes or len(prefixes) >= 64:
+                    raise Problem("invalid_decision", "此命令不能加入同类放行。")
+                policy["commandAllowPrefixes"] = [*prefixes, prefix]
+                changed.append("同类命令 " + prefix)
             else:
-                raise Problem("invalid_policy", "此审批包含未知权限。")
-            mode = modes.get(key)
-            if mode == "allow":
-                continue
-            if mode != "ask":
-                raise Problem("revision_conflict", "此操作所需权限已变化，请重新发起请求。")
-            modes[key] = "allow"
-            changed.append(permission)
-        if not changed:
-            raise Problem("revision_conflict", "这些权限已更新，请重新发起请求。")
+                policy["command"] = "allow"
+                changed.append("所有命令")
+        elif decision == "allow_similar":
+            raise Problem("invalid_decision", "同类放行只适用于简单命令。")
+        else:
+            for permission in dict.fromkeys(snapshot["permissions"]):
+                if permission.startswith("task:"):
+                    modes, key = policy["tasks"], permission[5:]
+                elif permission.startswith("plugin:"):
+                    modes, key = policy["plugins"], permission[7:]
+                elif permission in KEYS:
+                    modes, key = policy, permission
+                else:
+                    raise Problem("invalid_policy", "此审批包含未知权限。")
+                mode = modes.get(key)
+                if mode == "allow":
+                    continue
+                if mode != "ask":
+                    raise Problem("revision_conflict", "此操作所需权限已变化，请重新发起请求。")
+                modes[key] = "allow"
+                changed.append(permission)
+            if not changed:
+                raise Problem("revision_conflict", "这些权限已更新，请重新发起请求。")
 
         revision += 1
-        snapshot["decision"] = "allow_all"
+        snapshot["decision"] = decision
         db.execute(
-            "UPDATE policies SET revision=?,data=? WHERE cid=? AND project=?",
-            (revision, json.dumps(policy), cid, project),
+            "INSERT OR REPLACE INTO policies VALUES (?,?,?,?)",
+            (cid, project, revision, json.dumps(policy)),
         )
         db.execute(
             "UPDATE approvals SET status='approved',revision=?,snapshot=? WHERE id=?",
@@ -397,7 +434,8 @@ class Store:
             self.expire(db)
             rows = db.execute(
                 """WITH recent AS (
-                SELECT rowid AS seq,id,cid,project,action,targets,diff,impact,created,expires,status FROM approvals
+                SELECT rowid AS seq,id,cid,project,action,targets,diff,impact,created,expires,status,
+                       CASE WHEN action='run_command' THEN args END AS args FROM approvals
                 ORDER BY (status IN ('pending','approved','running')) DESC,created DESC LIMIT 80)
                 SELECT r.*,c.label FROM recent r JOIN connections c ON c.id=r.cid
                 WHERE r.seq<? ORDER BY r.seq DESC""",

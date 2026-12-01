@@ -20,6 +20,7 @@ const STATUS_META = {
   failed: { label: "失败", tone: "danger" },
   denied: { label: "已拒绝", tone: "danger" },
   cancelled: { label: "已取消", tone: "neutral" },
+  interrupted: { label: "已中断", tone: "neutral" },
   expired: { label: "已过期", tone: "neutral" },
   stale: { label: "已失效", tone: "neutral" },
 };
@@ -474,6 +475,35 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   line-height: 1.45;
 }
 
+.gb-cmd-code {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 520;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
+.gb-cmd-prompt {
+  color: var(--cobalt-ink);
+  font-weight: 650;
+  user-select: none;
+  flex: none;
+}
+.gb-approval[data-risk="high"] .gb-cmd-prompt {
+  color: var(--danger);
+}
+.gb-cmd-cwd {
+  margin-top: 4px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
 .gb-cmd-impact {
   margin: 4px 0 0;
   font-size: 12px;
@@ -594,6 +624,174 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   font-weight: 520;
 }
 .gb-btn-tonal:hover:not(:disabled) { background: var(--bg-hover); border-color: rgba(255, 255, 255, 0.22); }
+
+/* 极简分裂放行按钮：左半直接放行，右半小箭头切换「允许同类」↔「允许所有命令」 */
+.gb-split-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.gb-split-btn {
+  display: inline-flex;
+  align-items: stretch;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elev);
+  overflow: hidden;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.gb-split-btn:hover {
+  border-color: rgba(255, 255, 255, 0.24);
+}
+.gb-root[data-theme="light"] .gb-split-btn:hover {
+  border-color: rgba(18, 22, 31, 0.24);
+}
+.gb-split-main,
+.gb-split-caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+.gb-split-main {
+  padding: 0 10px 0 13px;
+  font-weight: 520;
+  white-space: nowrap;
+}
+.gb-split-caret {
+  width: 26px;
+  padding: 0 2px 0 0;
+  border-left: 1px solid var(--border);
+  color: var(--ink-sec);
+}
+.gb-split-main:hover:not(:disabled),
+.gb-split-caret:hover:not(:disabled),
+.gb-split-caret[aria-expanded="true"] {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+.gb-split-caret svg {
+  transition: transform 0.16s ease;
+  transform: rotate(90deg);
+}
+.gb-split-caret[aria-expanded="true"] svg {
+  transform: rotate(-90deg);
+}
+.gb-split-menu {
+  position: absolute;
+  bottom: calc(100% + 7px);
+  right: 0;
+  min-width: 204px;
+  padding: 5px;
+  border-radius: 13px;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.44), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 40;
+  animation: gb-enter 0.14s ease both;
+}
+.gb-root[data-theme="light"] .gb-split-menu {
+  box-shadow: 0 12px 28px rgba(18, 22, 31, 0.16);
+}
+.gb-split-opt {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  transition: background-color 0.12s ease;
+}
+.gb-split-opt:hover {
+  background: var(--bg-elev);
+}
+.gb-split-opt[aria-checked="true"] {
+  background: var(--cobalt-soft);
+}
+.gb-split-opt-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.gb-split-opt-title {
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--ink);
+}
+.gb-split-opt[aria-checked="true"] .gb-split-opt-title {
+  color: var(--cobalt-ink);
+}
+.gb-split-opt-hint {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  line-height: 1.35;
+}
+.gb-split-check {
+  font-size: 11px;
+  color: var(--cobalt-ink);
+  font-weight: 650;
+  padding-top: 1px;
+  flex: none;
+}
+
+/* 设置抽屉内已放行同类命令前缀小标签 */
+.gb-prefix-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 2px 0 6px;
+}
+.gb-prefix-label {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+.gb-prefix-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px 2px 8px;
+  border-radius: 999px;
+  background: var(--cobalt-soft);
+  color: var(--cobalt-ink);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.3;
+}
+.gb-prefix-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0.72;
+}
+.gb-prefix-del:hover:not(:disabled) {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.14);
+}
 
 .gb-btn-danger {
   padding: 0 14px;
@@ -1644,14 +1842,35 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
 }
 `;
 
-function defaultPolicy(connectionId, project, installedPlugins = []) {
+function sanitizeCommandPrefixes(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    if (typeof item !== "string") continue;
+    const cleaned = item.trim();
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    out.push(cleaned);
+  }
+  return out;
+}
+
+function supportsCommandPolicy(dash, rawPolicy = null) {
+  return Boolean(
+    dash?.capabilities?.command ||
+      (rawPolicy && typeof rawPolicy === "object" && Object.prototype.hasOwnProperty.call(rawPolicy, "command"))
+  );
+}
+
+function defaultPolicy(connectionId, project, installedPlugins = [], withCommand = false) {
   const tasks = {};
   for (const t of project?.tasks ?? []) tasks[t] = "deny";
   const plugins = {};
   for (const pl of installedPlugins) {
     if (pl?.permissionKey) plugins[pl.permissionKey] = "deny";
   }
-  return {
+  const base = {
     connectionId,
     read: "deny",
     write: "deny",
@@ -1661,10 +1880,16 @@ function defaultPolicy(connectionId, project, installedPlugins = []) {
     tasks,
     plugins,
   };
+  if (withCommand) {
+    base.command = "deny";
+    base.commandAllowPrefixes = [];
+  }
+  return base;
 }
 
-function normalizePolicy(raw, connectionId, project, installedPlugins = []) {
-  const base = defaultPolicy(connectionId, project, installedPlugins);
+function normalizePolicy(raw, connectionId, project, installedPlugins = [], withCommand = false) {
+  const includeCommand = withCommand || Boolean(raw && Object.prototype.hasOwnProperty.call(raw, "command"));
+  const base = defaultPolicy(connectionId, project, installedPlugins, includeCommand);
   if (!raw) return base;
   const pick = (v) => (v === "allow" || v === "ask" || v === "deny" ? v : "deny");
   const allowed = new Set(project?.tasks ?? []);
@@ -1681,7 +1906,7 @@ function normalizePolicy(raw, connectionId, project, installedPlugins = []) {
       if (allowedPlugins.has(k)) plugins[k] = pick(v);
     }
   }
-  return {
+  const normalized = {
     connectionId: raw.connectionId || connectionId,
     read: pick(raw.read),
     write: pick(raw.write),
@@ -1691,11 +1916,16 @@ function normalizePolicy(raw, connectionId, project, installedPlugins = []) {
     tasks,
     plugins,
   };
+  if (includeCommand) {
+    normalized.command = pick(raw.command);
+    normalized.commandAllowPrefixes = sanitizeCommandPrefixes(raw.commandAllowPrefixes);
+  }
+  return normalized;
 }
 
 // 审批模式：读取放行，其余均需确认
-// 完全放开（自动放行）：全部核心、任务与已装插件权限均 allow（并同步联动自动跳过网页自带确认小卡）
-function buildPresetPolicy(mode, connectionId, project, installedPlugins = []) {
+// 完全放开（自动放行）：全部核心、命令行、任务与已装插件权限均 allow（并同步联动自动跳过网页自带确认小卡）
+function buildPresetPolicy(mode, connectionId, project, installedPlugins = [], withCommand = false) {
   const val = mode === "auto" ? "allow" : "ask";
   const tasks = {};
   for (const t of project?.tasks ?? []) tasks[t] = val;
@@ -1703,7 +1933,7 @@ function buildPresetPolicy(mode, connectionId, project, installedPlugins = []) {
   for (const pl of installedPlugins) {
     if (pl?.permissionKey) plugins[pl.permissionKey] = val;
   }
-  return {
+  const policy = {
     connectionId,
     read: "allow",
     write: val,
@@ -1713,6 +1943,11 @@ function buildPresetPolicy(mode, connectionId, project, installedPlugins = []) {
     tasks,
     plugins,
   };
+  if (withCommand) {
+    policy.command = val;
+    policy.commandAllowPrefixes = [];
+  }
+  return policy;
 }
 
 function summarizeDiff(diffText) {
@@ -1947,6 +2182,8 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     lastAnimatedWebFp: null,
     diffExpandedIds: new Set(),
     decidingIds: new Set(),
+    allowChoiceById: new Map(), // approvalId -> selected decision (e.g. "allow_similar" | "allow_all")
+    allowMenuItemId: null, // 当前展开分裂放行菜单的审批 id
 
     drawerTab: null, // null | "settings" | "records"
     moreSettingsOpen: false, // 每次打开设置卡片强制回到 false（默认只显示摘要）
@@ -2933,7 +3170,14 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         entry.projectId === state.selectedProjectId &&
         entry.policy?.connectionId === state.selectedConnectionId
     );
-    const serverPolicy = normalizePolicy(matched?.policy, state.selectedConnectionId, project, installedPlugins);
+    const withCommand = supportsCommandPolicy(dash, matched?.policy);
+    const serverPolicy = normalizePolicy(
+      matched?.policy,
+      state.selectedConnectionId,
+      project,
+      installedPlugins,
+      withCommand
+    );
     const serverRevision = matched?.revision ?? 0;
     if (forceReset || !state.policyDirty || !state.policyDraft) {
       state.policyBaseline = JSON.stringify(serverPolicy);
@@ -2954,6 +3198,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
 
   async function submitDecision(item, decision) {
     if (!item || state.decidingIds.has(item.id)) return;
+    state.allowMenuItemId = null;
     state.decidingIds.add(item.id);
     renderTop();
     try {
@@ -2961,7 +3206,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       const idx = state.approvals.findIndex((x) => x.id === item.id);
       if (idx >= 0 && updated) state.approvals[idx] = updated;
 
-      await refreshAll(decision === "allow_all", true);
+      await refreshAll(decision === "allow_all" || decision === "allow_similar", true);
       ensureRunningPoll();
     } catch (error) {
       if (error?.code === "already_decided" || error?.code === "revision_conflict") {
@@ -3015,7 +3260,8 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     if (!dash || !state.selectedProjectId) return;
     const project = dash.projects.find((p) => p.id === state.selectedProjectId);
     const installedPlugins = Array.isArray(dash.plugins) ? dash.plugins : [];
-    const nextPolicy = buildPresetPolicy("approve", state.selectedConnectionId, project, installedPlugins);
+    const withCommand = supportsCommandPolicy(dash, state.policyDraft);
+    const nextPolicy = buildPresetPolicy("approve", state.selectedConnectionId, project, installedPlugins, withCommand);
     state.policyDraft = nextPolicy;
     state.policyDirty = JSON.stringify(nextPolicy) !== state.policyBaseline;
     if (dash.enforcement !== "active") {
@@ -3046,7 +3292,8 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       if (!dash || !state.selectedProjectId) return;
       const project = dash.projects.find((p) => p.id === state.selectedProjectId);
       const installedPlugins = Array.isArray(dash.plugins) ? dash.plugins : [];
-      const nextPolicy = buildPresetPolicy("auto", state.selectedConnectionId, project, installedPlugins);
+      const withCommand = supportsCommandPolicy(dash, state.policyDraft);
+      const nextPolicy = buildPresetPolicy("auto", state.selectedConnectionId, project, installedPlugins, withCommand);
       state.policyDraft = nextPolicy;
       state.policyDirty = JSON.stringify(nextPolicy) !== state.policyBaseline;
       if (dash.enforcement !== "active") {
@@ -3180,8 +3427,20 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     );
 
     const cmdBox = el("div", { class: "gb-cmd-box" });
-    const targetLine = Array.isArray(item.targets) && item.targets.length > 0 ? item.targets.join("  ·  ") : item.action;
-    cmdBox.append(el("div", { class: "gb-cmd-path", text: targetLine }));
+    if (typeof item.command === "string" && item.command.trim()) {
+      cmdBox.append(
+        el("div", { class: "gb-cmd-code" }, [
+          el("span", { class: "gb-cmd-prompt", text: "$", "aria-hidden": "true" }),
+          el("span", { text: item.command }),
+        ])
+      );
+      if (item.cwd) {
+        cmdBox.append(el("div", { class: "gb-cmd-cwd", text: `目录：${item.cwd}` }));
+      }
+    } else {
+      const targetLine = Array.isArray(item.targets) && item.targets.length > 0 ? item.targets.join("  ·  ") : item.action;
+      cmdBox.append(el("div", { class: "gb-cmd-path", text: targetLine }));
+    }
     if (item.impact) cmdBox.append(el("p", { class: "gb-cmd-impact", text: item.impact }));
     inner.append(cmdBox);
 
@@ -3236,14 +3495,101 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     });
     allowOnceBtn.addEventListener("click", () => submitDecision(item, "allow_once"));
 
-    const allowAllBtn = el("button", {
-      type: "button",
-      class: "gb-btn-tonal",
-      disabled: busy,
-      title: "批准本次，并将该项目同类操作设为自动允许（高危项仍需单独确认）",
-      text: "允许全部",
-    });
-    allowAllBtn.addEventListener("click", () => submitDecision(item, "allow_all"));
+    const rawAllowOpts = Array.isArray(item.allowOptions)
+      ? item.allowOptions.filter((o) => o && typeof o.decision === "string" && typeof o.label === "string")
+      : [];
+
+    let allowMultiControl;
+    if (rawAllowOpts.length >= 2) {
+      const savedChoice = state.allowChoiceById.get(item.id);
+      const selectedOpt = rawAllowOpts.find((o) => o.decision === savedChoice) || rawAllowOpts[0];
+      const menuOpen = state.allowMenuItemId === item.id;
+
+      const splitMain = el("button", {
+        type: "button",
+        class: "gb-split-main",
+        disabled: busy,
+        title: selectedOpt.hint || selectedOpt.label,
+        "data-decision": selectedOpt.decision,
+        text: selectedOpt.label,
+      });
+      splitMain.addEventListener("click", () => submitDecision(item, selectedOpt.decision));
+
+      const splitCaret = el(
+        "button",
+        {
+          type: "button",
+          class: "gb-split-caret",
+          disabled: busy,
+          title: "切换放行范围（同类命令 / 所有命令）",
+          "aria-label": "切换放行范围",
+          "aria-haspopup": "menu",
+          "aria-expanded": String(menuOpen),
+        },
+        [svgIcon("chevRight", 11)]
+      );
+      splitCaret.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        state.allowMenuItemId = menuOpen ? null : item.id;
+        renderTop();
+      });
+
+      const splitWrap = el("div", { class: "gb-split-wrap" }, [
+        el("div", { class: "gb-split-btn" }, [splitMain, splitCaret]),
+      ]);
+
+      if (menuOpen) {
+        const menu = el("div", { class: "gb-split-menu", role: "menu", "aria-label": "放行范围" });
+        for (const opt of rawAllowOpts) {
+          const picked = opt.decision === selectedOpt.decision;
+          const optBtn = el(
+            "button",
+            {
+              type: "button",
+              class: "gb-split-opt",
+              role: "menuitemradio",
+              "aria-checked": String(picked),
+              "data-decision": opt.decision,
+            },
+            [
+              el("span", { class: "gb-split-opt-body" }, [
+                el("span", { class: "gb-split-opt-title", text: opt.label }),
+                opt.hint ? el("span", { class: "gb-split-opt-hint", text: opt.hint }) : null,
+              ]),
+              picked ? el("span", { class: "gb-split-check", text: "✓", "aria-hidden": "true" }) : null,
+            ]
+          );
+          optBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            state.allowChoiceById.set(item.id, opt.decision);
+            state.allowMenuItemId = null;
+            renderTop();
+          });
+          menu.append(optBtn);
+        }
+        splitWrap.append(menu);
+      }
+      allowMultiControl = splitWrap;
+    } else if (rawAllowOpts.length === 1) {
+      const onlyOpt = rawAllowOpts[0];
+      allowMultiControl = el("button", {
+        type: "button",
+        class: "gb-btn-tonal",
+        disabled: busy,
+        title: onlyOpt.hint || onlyOpt.label,
+        text: onlyOpt.label,
+      });
+      allowMultiControl.addEventListener("click", () => submitDecision(item, onlyOpt.decision));
+    } else {
+      allowMultiControl = el("button", {
+        type: "button",
+        class: "gb-btn-tonal",
+        disabled: busy,
+        title: "批准本次，并将该项目同类操作设为自动允许（高危项仍需单独确认）",
+        text: "允许全部",
+      });
+      allowMultiControl.addEventListener("click", () => submitDecision(item, "allow_all"));
+    }
 
     const denyBtn = el("button", {
       type: "button",
@@ -3256,7 +3602,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     inner.append(
       el("div", { class: "gb-apr-foot" }, [
         leftFoot,
-        el("div", { class: "gb-apr-actions" }, [allowOnceBtn, allowAllBtn, denyBtn]),
+        el("div", { class: "gb-apr-actions" }, [allowOnceBtn, allowMultiControl, denyBtn]),
       ])
     );
 
@@ -3782,14 +4128,55 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
               renderTri(value, saving, onPick),
             ]);
 
-          const leftBox = el("div", { class: "gb-box" }, [
+          const hasCommandCap = supportsCommandPolicy(dash, draft);
+          const removeCmdPrefix = (prefix) => {
+            draft.commandAllowPrefixes = sanitizeCommandPrefixes(
+              (draft.commandAllowPrefixes ?? []).filter((p) => p !== prefix)
+            );
+            state.policyDirty = JSON.stringify(draft) !== state.policyBaseline;
+            state.policySaveState = "idle";
+            renderTop();
+          };
+          const leftRows = [
             el("h4", { class: "gb-box-title", text: `细分权限与预设任务 · ${project.path}` }),
             makeRow("读取文件", "查看代码与搜索", draft.read, (v) => setField("read", v)),
             makeRow("修改文件", "补丁与写入（不含删除）", draft.write, (v) => setField("write", v)),
-            ...project.tasks.map((t) =>
-              makeRow(`任务 · ${t}`, "", draft.tasks?.[t] ?? "deny", (v) => setTask(t, v))
-            ),
-          ]);
+          ];
+          if (hasCommandCap) {
+            leftRows.push(
+              makeRow(
+                "运行命令行",
+                "以当前系统账号权限执行终端命令（可触及项目外路径）",
+                draft.command ?? "deny",
+                (v) => setField("command", v),
+                draft.command === "allow"
+              )
+            );
+            const prefixes = sanitizeCommandPrefixes(draft.commandAllowPrefixes);
+            if (prefixes.length > 0 && draft.command === "ask") {
+              leftRows.push(
+                el("div", { class: "gb-prefix-bar", "aria-label": "已放行的同类命令" }, [
+                  el("span", { class: "gb-prefix-label", text: "已放行同类：" }),
+                  ...prefixes.map((prefix) => {
+                    const delBtn = el("button", {
+                      type: "button",
+                      class: "gb-prefix-del",
+                      disabled: saving,
+                      title: `撤销始终允许 ${prefix}`,
+                      "aria-label": `撤销始终允许 ${prefix}`,
+                      text: "×",
+                    });
+                    delBtn.addEventListener("click", () => removeCmdPrefix(prefix));
+                    return el("span", { class: "gb-prefix-chip" }, [el("span", { text: prefix }), delBtn]);
+                  }),
+                ])
+              );
+            }
+          }
+          for (const t of project.tasks) {
+            leftRows.push(makeRow(`任务 · ${t}`, "", draft.tasks?.[t] ?? "deny", (v) => setTask(t, v)));
+          }
+          const leftBox = el("div", { class: "gb-box" }, leftRows);
 
           const rightBox = el("div", { class: "gb-box gb-box-danger" }, [
             el("h4", { class: "gb-box-title", text: "高危操作 · 独立管控" }),
@@ -4724,7 +5111,10 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     const path = event.composedPath?.() ?? [event.target];
     if (path.some(isEditableElement)) return;
     if (event.key === "Escape") {
-      if (state.projectMenuOpen) {
+      if (state.allowMenuItemId) {
+        state.allowMenuItemId = null;
+        renderTop();
+      } else if (state.projectMenuOpen) {
         state.projectMenuOpen = false;
         renderTop();
       } else if (state.riskConfirm) {
@@ -4753,6 +5143,10 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       bridgeModeBtn?.contains(target)
     ) {
       return;
+    }
+    if (state.allowMenuItemId) {
+      state.allowMenuItemId = null;
+      renderTop();
     }
     scheduleTrack(460, true);
   };

@@ -4,7 +4,7 @@
 
 将本机 MCP 权限治理、逐次操作审批与活动审计，无痕融入 **Gemini 网页端** 的轻量开源控制台。
 
-> 面向所有希望安全连接本机项目目录的 Gemini 网页用户：核心保持通用轻量（文件读写、补丁修改、搜索、回收站安全删除、Git、预设任务），领域工具（如 Godot 游戏引擎试玩与诊断）以独立可选插件方式按需安装。
+> 面向所有希望安全连接本机项目目录的 Gemini 网页用户：核心保持通用轻量（文件读写、补丁修改、多模态看图 `read_image`、搜索、回收站安全删除、Git、预设任务与可控命令行执行），领域工具（如本机 Web 预览与截图、Godot 游戏引擎试玩与诊断）以独立可选插件方式按需安装。
 >
 > **平台支持**：当前已完整支持 **Linux**（实机验证）并兼容 **macOS**；**Windows** 适配已在后续计划中。
 
@@ -16,13 +16,14 @@
 - **逐次可控的本机安全边界**：
   - 所有权限策略变更与审批决定均**仅经由浏览器本机原生通信（Native Messaging）**执行，绝不暴露公网控制端口；
   - 审批卡片支持 **允许一次 / 允许全部 / 拒绝** 三直点决策，改动 Diff 默认收起、按需展开；
+  - **内置可控命令行执行（`run_command` / `command_status` / `stop_command`）**：默认逐条弹窗审批，高亮显示命令与目录，中间分裂放行按钮可一键切换 **「允许同类（如 `npm`）」↔「允许所有命令」**（复合或高危命令自动禁用同类放行），支持超时转后台、日志追踪与中断清理整棵子进程树；
   - 高危操作（删除文件、Git 推送、电源控制）独立管控，待确认审批卡与 MCP 工具执行期间均带钴蓝（高危珊瑚红）旋转流光光晕实时反馈。
 - **防误触的简洁权限模式**：
-  - 每次打开权限设置默认仅显示摘要（**审批** / **自动放行（完全放开）** + 独立的「自动跳过网页自带确认卡」开关，跨标签页自动同步），细粒度三态控制收纳在默认折叠的「更多设置」中；
-  - 若高危操作、预设任务或插件存在自定义例外，摘要区会显式标出（如 `自定义 · 删除自动放行`），避免误判当前风险状态；
+  - 每次打开权限设置默认仅显示摘要（**审批** / **自动放行（完全放开）** + 独立的「自动跳过网页自带确认卡」开关，跨标签页自动同步），细粒度三态控制收纳在默认折叠的「更多设置」中（已放行的同类命令前缀支持一键撤销）；
+  - 若高危操作、命令行、预设任务或插件存在自定义例外，摘要区会显式标出（如 `自定义 · 删除自动放行`、`自定义 · npm 命令自动放行`），避免误判当前风险状态；
   - 开启网页云端小卡自动跳过或开启本机完全放开均需阅读精准风险提示并勾选确认。
 - **一码双端浏览器扩展**：同一份前端源码零依赖构建出 **Firefox** 与 **Chrome / Edge / Brave** 双端 MV3 扩展包（附备用侧栏），权限最小化（仅限 `https://gemini.google.com/*`、`nativeMessaging` 与扩展私有 `storage`），**零遥测、零数据收集**。
-- **插件化架构（通用核心 + 可选扩展）**：未安装领域插件时核心保持极简通用；安装如 `plugins/godot` 等可选插件后，后端自动上报插件权限分组，前端「更多设置」动态呈现对应开关。
+- **插件化架构（通用核心 + 可选扩展）**：未安装领域插件时核心保持极简通用；安装如 `plugins/web`（本机无头 Chromium 网页截图与报错诊断）或 `plugins/godot` 等可选插件后，后端自动上报插件权限分组，前端「更多设置」动态呈现对应开关。
 
 ---
 
@@ -35,8 +36,9 @@
 │   ├── manifest.firefox.json
 │   ├── manifest.chromium.json
 │   └── build.mjs       # 构建 dist/firefox/、dist/chromium/ 及 zip 发布包
-├── backend/            # 通用本机 MCP 服务、权限审批引擎、CLI 与跨浏览器 Native Host
+├── backend/            # 通用本机 MCP 服务、权限审批引擎、命令行运行器、CLI 与跨浏览器 Native Host
 ├── plugins/
+│   ├── web/            # 可选插件包：本机回环 Web 预览、交互、截图与报错诊断（按需安装）
 │   └── godot/          # 可选插件包：Godot 试玩、录屏与运行时诊断（按需安装）
 ├── scripts/            # Linux / macOS 一键安装脚本
 └── docs/
@@ -79,7 +81,10 @@ bash scripts/install.sh
 # 若使用 Chrome / Edge / Brave，传入扩展详情页显示的扩展 ID（可重复传入多个）：
 bash scripts/install.sh --chrome-id <你的扩展ID>
 
-# 如需顺带安装可选的 Godot 游戏引擎插件，追加 --godot：
+# 如需顺带安装可选的本机 Web 预览与截图插件，追加 --web：
+bash scripts/install.sh --web
+
+# 如需顺带安装可选的 Godot 游戏引擎插件，追加 --godot（可与 --web 组合使用）：
 bash scripts/install.sh --godot
 ```
 
@@ -110,15 +115,14 @@ python3 -m http.server 18765 --bind 127.0.0.1 --directory extension/src
 
 ---
 
-## 可选插件（如 Godot 扩展）
+## 可选插件（Web 预览 / Godot 扩展）
 
-核心不包含任何游戏引擎或私有工作流依赖。如果你使用 Godot 引擎并希望让 Gemini 在隔离窗口中试玩、截屏或诊断，可按需安装可选插件：
+核心不包含任何浏览器引擎或游戏引擎依赖，可按需通过安装脚本组合启用：
 
-```bash
-pip install -e plugins/godot
-```
+- **Web 预览与截图（`plugins/web`）**：运行 `bash scripts/install.sh --web`，提供 `web_screenshot` / `web_open` / `web_interact` / `web_close`。底层使用独立沙盒无头 Chromium，严格限定同源本机回环地址（拦截跨端口、外网与 `file://` 跳转），一次返回高清 WebP 截图与 Console/页面/网络报错；详见 [plugins/web/README.md](plugins/web/README.md)。
+- **Godot 试玩与诊断（`plugins/godot`）**：运行 `bash scripts/install.sh --godot`，支持在隔离窗口中试玩、截屏、录动图与只读场景诊断；详见 [plugins/godot/README.md](plugins/godot/README.md)。
 
-重启 `gemini-bridge serve` 后，权限设置的「更多设置」中会自动出现「已安装可选插件 → Godot 试玩与诊断」三态开关。
+安装并重启 `gemini-bridge serve` / `tunnel` 后，权限设置的「更多设置」中会自动出现对应插件的三态开关。
 
 ---
 

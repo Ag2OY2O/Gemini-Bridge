@@ -36,11 +36,13 @@ def health(directory):
 
 def dashboard(directory, store, instance, service):
     projects, registry, plugins = [], "ready", []
+    capabilities = {}
     try:
         data = (
             store.catalog(instance) if store else read_json(directory / "projects.json", {"projects": {}, "default": None})
         )
-        plugins = data.get("plugins", [])
+        capabilities = data.get("capabilities", {}) if store else {}
+        plugins = data.get("plugins", []) if store else []
         for name, p in list(data["projects"].items())[:64]:
             projects.append(
                 {
@@ -52,6 +54,13 @@ def dashboard(directory, store, instance, service):
             )
     except (OSError, KeyError, TypeError, ValueError, AttributeError):
         projects, registry = [], "unavailable"
+    summary = store.dashboard(instance) if store else {
+        "connections": [], "policies": [], "pendingCount": 0, "activeCalls": [], "lastToolCall": None,
+    }
+    if capabilities.get("command"):
+        for row in summary["policies"]:
+            row["policy"].setdefault("command", "ask")
+            row["policy"].setdefault("commandAllowPrefixes", [])
     return {
         "service": {"state": "ready" if instance else "offline", **service},
         "projects": projects,
@@ -59,9 +68,8 @@ def dashboard(directory, store, instance, service):
         "enforcement": "active" if store else "not_installed",
         "mode": "local",
         "plugins": plugins,
-        **(store.dashboard(instance) if store else {
-            "connections": [], "policies": [], "pendingCount": 0, "activeCalls": [], "lastToolCall": None,
-        }),
+        "capabilities": capabilities,
+        **summary,
     }
 
 
@@ -96,6 +104,7 @@ def dispatch(request):
             data = store.save(
                 request["projectId"], request["policy"], request["revision"], catalog["projects"],
                 {item["permissionKey"] for item in catalog.get("plugins", [])},
+                commands=bool(catalog.get("capabilities", {}).get("command")),
             )
         elif op == "approvals.list":
             data = store.approvals(request.get("cursor"))

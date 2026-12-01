@@ -11,6 +11,7 @@ from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, Re
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import PlainTextResponse
 
+from .command_runtime import register_commands
 from .files import add_file_tools, make_download_handler, make_upload_handler
 from .git_tools import add_git_tools
 from .local_runtime import reap_dead_dirs
@@ -57,6 +58,8 @@ def build_app(state, port, origin, *, power=False, plugins=None, nonce):
     tasks = add_task_tools(mcp, projects, state)
     add_git_tools(mcp, root, state)
     extensions = PluginContext(mcp, projects, state, auth)
+    register_commands(extensions)
+    extensions.capabilities["command"] = True
     extensions.load(plugins)
     permissions = Permissions(mcp, projects, auth, state / "control.sqlite3", extensions)
     if power:
@@ -104,6 +107,11 @@ def build_app(state, port, origin, *, power=False, plugins=None, nonce):
                 cleanup_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await cleanup_task
+                for close in reversed(extensions.shutdown):
+                    try:
+                        await close()
+                    except Exception:
+                        logging.getLogger(__name__).exception("Plugin shutdown failed")
                 await asyncio.to_thread(tasks.shutdown)
 
     app.router.lifespan_context = lifespan

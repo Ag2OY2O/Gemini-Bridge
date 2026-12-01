@@ -38,6 +38,8 @@ const state = {
   approvalsError: null,
   approvalFilter: "pending",
   decidingIds: new Set(),
+  allowChoiceById: new Map(),
+  allowMenuItemId: null,
 
   activities: [],
   activityNextCursor: null,
@@ -114,7 +116,28 @@ function applyTheme(theme) {
   } catch {}
 }
 
-function defaultPolicy(connectionId, project, installedPlugins = []) {
+function sanitizeCommandPrefixes(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    if (typeof item !== "string") continue;
+    const cleaned = item.trim();
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    out.push(cleaned);
+  }
+  return out;
+}
+
+function supportsCommandPolicy(dash, raw = null) {
+  return Boolean(
+    dash?.capabilities?.command ||
+      (raw && typeof raw === "object" && Object.prototype.hasOwnProperty.call(raw, "command"))
+  );
+}
+
+function defaultPolicy(connectionId, project, installedPlugins = [], withCommand = false) {
   const tasks = {};
   for (const name of project?.tasks ?? []) {
     tasks[name] = "deny";
@@ -123,7 +146,7 @@ function defaultPolicy(connectionId, project, installedPlugins = []) {
   for (const pl of installedPlugins) {
     if (pl?.permissionKey) plugins[pl.permissionKey] = "deny";
   }
-  return {
+  const base = {
     connectionId,
     read: "deny",
     write: "deny",
@@ -133,10 +156,16 @@ function defaultPolicy(connectionId, project, installedPlugins = []) {
     tasks,
     plugins,
   };
+  if (withCommand) {
+    base.command = "deny";
+    base.commandAllowPrefixes = [];
+  }
+  return base;
 }
 
-function normalizePolicy(raw, connectionId, project, installedPlugins = []) {
-  const base = defaultPolicy(connectionId, project, installedPlugins);
+function normalizePolicy(raw, connectionId, project, installedPlugins = [], withCommand = false) {
+  const includeCommand = withCommand || Boolean(raw && Object.prototype.hasOwnProperty.call(raw, "command"));
+  const base = defaultPolicy(connectionId, project, installedPlugins, includeCommand);
   if (!raw) return base;
   const pick = (v) => (v === "allow" || v === "ask" || v === "deny" ? v : "deny");
   const allowedTasks = new Set(project?.tasks ?? []);
@@ -153,7 +182,7 @@ function normalizePolicy(raw, connectionId, project, installedPlugins = []) {
       if (allowedPlugins.has(k)) plugins[k] = pick(v);
     }
   }
-  return {
+  const normalized = {
     connectionId: raw.connectionId || connectionId,
     read: pick(raw.read),
     write: pick(raw.write),
@@ -163,6 +192,11 @@ function normalizePolicy(raw, connectionId, project, installedPlugins = []) {
     tasks,
     plugins,
   };
+  if (includeCommand) {
+    normalized.command = pick(raw.command);
+    normalized.commandAllowPrefixes = sanitizeCommandPrefixes(raw.commandAllowPrefixes);
+  }
+  return normalized;
 }
 
 function syncPolicySelection(forceResetDraft = false) {
@@ -197,7 +231,8 @@ function syncPolicySelection(forceResetDraft = false) {
       entry.policy?.connectionId === state.selectedConnectionId
   );
 
-  const serverPolicy = normalizePolicy(matched?.policy, state.selectedConnectionId, project, installedPlugins);
+  const withCommand = supportsCommandPolicy(dash, matched?.policy);
+  const serverPolicy = normalizePolicy(matched?.policy, state.selectedConnectionId, project, installedPlugins, withCommand);
   const serverRevision = matched?.revision ?? 0;
 
   if (forceResetDraft || !state.policyDirty || !state.policyDraft) {
@@ -352,8 +387,20 @@ const handlers = {
     renderApprovalsPanel($("panel-approvals"), state, handlers);
   },
 
+  onToggleAllowMenu(id) {
+    state.allowMenuItemId = state.allowMenuItemId === id ? null : id;
+    renderApprovalsPanel($("panel-approvals"), state, handlers);
+  },
+
+  onPickAllowOption(id, decision) {
+    state.allowChoiceById.set(id, decision);
+    state.allowMenuItemId = null;
+    renderApprovalsPanel($("panel-approvals"), state, handlers);
+  },
+
   async onDecideApproval(id, decision) {
     if (state.decidingIds.has(id)) return;
+    state.allowMenuItemId = null;
     state.decidingIds.add(id);
     renderApprovalsPanel($("panel-approvals"), state, handlers);
     try {
@@ -370,7 +417,7 @@ const handlers = {
       if (Array.isArray(appRes.items)) state.approvals = appRes.items;
       state.activities = actRes.items ?? [];
       state.activityNextCursor = actRes.nextCursor ?? null;
-      syncPolicySelection(decision === "allow_all");
+      syncPolicySelection(decision === "allow_all" || decision === "allow_similar");
       renderAll();
       ensureRunningPoll();
     } catch (error) {
@@ -452,6 +499,17 @@ const handlers = {
     }
   },
 
+  onRemoveCommandPrefix(prefix) {
+    if (!state.policyDraft) return;
+    state.policyDraft.commandAllowPrefixes = sanitizeCommandPrefixes(
+      (state.policyDraft.commandAllowPrefixes ?? []).filter((p) => p !== prefix)
+    );
+    state.policySaveState = "idle";
+    state.policySaveCode = null;
+    updateDirtyFlag();
+    renderPermissionsPanel($("panel-permissions"), state, handlers);
+  },
+
   onToggleMoreSettings() {
     state.moreSettingsOpen = !state.moreSettingsOpen;
     renderPermissionsPanel($("panel-permissions"), state, handlers);
@@ -484,6 +542,7 @@ const handlers = {
     for (const pl of dash.plugins ?? []) {
       if (pl?.permissionKey) plugins[pl.permissionKey] = "allow";
     }
+    const withCommand = supportsCommandPolicy(dash, state.policyDraft);
     state.policyDraft = {
       connectionId: state.selectedConnectionId,
       read: "allow",
@@ -491,6 +550,7 @@ const handlers = {
       delete: "allow",
       push: "allow",
       power: "allow",
+      ...(withCommand ? { command: "allow", commandAllowPrefixes: [] } : {}),
       tasks,
       plugins,
     };
@@ -513,6 +573,7 @@ const handlers = {
     for (const pl of dash.plugins ?? []) {
       if (pl?.permissionKey) plugins[pl.permissionKey] = "ask";
     }
+    const withCommand = supportsCommandPolicy(dash, state.policyDraft);
     state.policyDraft = {
       connectionId: state.selectedConnectionId,
       read: "allow",
@@ -520,6 +581,7 @@ const handlers = {
       delete: "ask",
       push: "ask",
       power: "ask",
+      ...(withCommand ? { command: "ask", commandAllowPrefixes: [] } : {}),
       tasks,
       plugins,
     };
