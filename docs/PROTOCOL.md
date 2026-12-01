@@ -155,7 +155,7 @@
 
 ## 3. 后端可选插件扩展点（Godot 解耦规范）
 
-核心包 `gemini-bridge` **不依赖、也不内置** Godot 或 Colab 相关代码。插件通过 Python entry point 组 `gemini_bridge.plugins`（或显式 `--plugin` / 配置文件启用列表）注册：
+核心包 `gemini-bridge` **不依赖、也不内置** 特定领域（如 Godot 等）的扩展代码。插件通过 Python entry point 组 `gemini_bridge.plugins`（或显式 `--plugin` / 配置文件启用列表）注册：
 
 1. 每个插件暴露注册对象，声明：
    - 元数据：`id`、`name`、`description`、`permission_key`、`risk`（`"normal" | "high"`）；
@@ -168,7 +168,7 @@
 
 ---
 
-## 4. 前后端仓库分工边界
+## 4. 仓库模块边界
 
-- **后端与插件（GPT）**：`backend/**`、`plugins/**`、`scripts/**`
-- **前端双端扩展与开源文档（哈基米）**：`extension/**`、`README.md`、`docs/PROTOCOL.md`
+- **后端、可选插件与安装脚本**：`backend/**`、`plugins/**`、`scripts/**`
+- **双端浏览器扩展与文档**：`extension/**`、`README.md`、`docs/PROTOCOL.md`
