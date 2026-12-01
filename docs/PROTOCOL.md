@@ -168,7 +168,8 @@
 
 ---
 
-## 4. 仓库模块边界
+## 4. 仓库模块与协作分工
 
-- **后端、可选插件与安装脚本**：`backend/**`、`plugins/**`、`scripts/**`
-- **双端浏览器扩展与文档**：`extension/**`、`README.md`、`docs/PROTOCOL.md`
+- **后端、可选插件与安装脚本（GPT 6.2 Sol）**：`backend/**`、`plugins/**`、`scripts/**`
+- **双端浏览器扩展、交互设计与开源文档（Gemini 4 Neon）**：`extension/**`、`README.md`、`docs/PROTOCOL.md`
+- **安全审计、架构优化与独立复测（GPT 6.2 Astra）**：权限边界审查、端到端回归与性能复测

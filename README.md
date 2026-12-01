@@ -126,3 +126,11 @@ pip install -e plugins/godot
 
 - 前后端 Native Messaging v1 协议与插件扩展点详见 [docs/PROTOCOL.md](docs/PROTOCOL.md)。
 - 开源协议：[MIT License](LICENSE)。
+
+## 协作开发
+
+本项目由多模型协同开发与交叉复测完成：
+
+- **Gemini 4 Neon**：双端浏览器扩展、页内灵动岛与审批交互设计、文档编写
+- **GPT 6.2 Sol**：本机 MCP 后端、权限审批引擎、跨浏览器 Native Host 与可选插件
+- **GPT 6.2 Astra**：安全边界审计、架构评审与独立端到端回归测试
