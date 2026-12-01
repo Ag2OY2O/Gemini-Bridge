@@ -176,12 +176,21 @@ def add_file_tools(
         """Start here: get the current checkout, branch, dirty paths, instruction files and registered tasks. No args selects the owner's default project. worktree is an absolute linked checkout path."""
         default_path = projects.select()[2] if projects else (home if root == Path("/") else root)
         result = {"filesystem_root": str(default_path), "file_tools_relative_to": str(default_path),
-                  "tools": "Files, project editing, registered tasks, and Git."}
+                  "tools": "Files, project editing, registered tasks, and Git. Use read_image to view project images."}
         if projects is not None:
             result.update(projects.describe(project, worktree))
             result["filesystem_root"] = result["checkout"]
         if mcp._tool_manager.get_tool("run_command"):
-            result["tools"] += " Owner-approved shell commands are also available."
+            result["tools"] += (
+                " Use run_command for owner-approved local commands, command_status for output and status,"
+                " and stop_command to stop a job."
+            )
+        if mcp._tool_manager.get_tool("web_screenshot"):
+            result["tools"] += (
+                " For local web apps, prefer web_screenshot for screenshots and diagnostics,"
+                " web_open for a browser session, and web_interact for page interactions."
+                " These tools access local loopback addresses."
+            )
         return result
 
     @mcp.tool(annotations=read_only)
