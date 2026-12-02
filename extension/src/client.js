@@ -43,6 +43,7 @@ function normalizeDashboard(raw) {
   return {
     service: raw?.service ?? { state: "offline" },
     registry: raw?.registry ?? "unavailable",
+    capabilities: raw?.capabilities ?? {},
     projects: Array.isArray(raw?.projects) ? raw.projects : [],
     plugins: Array.isArray(raw?.plugins) ? raw.plugins : [],
     enforcement: raw?.enforcement === "active" ? "active" : "not_installed",
@@ -56,6 +57,11 @@ function normalizeDashboard(raw) {
 export async function getDashboard() {
   if (!IS_EXTENSION) return normalizeDashboard(await (await ensureMock()).getDashboard());
   return normalizeDashboard(await realApi.getDashboard());
+}
+
+export async function addWorkspace(path, name = "", makeDefault = false) {
+  if (!IS_EXTENSION) return (await ensureMock()).addWorkspace(path, name, makeDefault);
+  return realApi.addWorkspace(path, name, makeDefault);
 }
 
 export async function saveProjectPolicy(projectId, policy, revision) {

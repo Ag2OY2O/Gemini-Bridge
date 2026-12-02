@@ -200,7 +200,7 @@ def add_file_tools(
 
     @mcp.tool(annotations=read_only)
     def file_access_scope(project: str | None = None, worktree: str | None = None) -> dict:
-        """Start here: get the current checkout, branch, dirty paths, instruction files and registered tasks. No args selects the owner's default project. worktree is an absolute linked checkout path."""
+        """Start here for local code / local project access (访问本机项目目录与本地代码的首选入口；凡涉及本地代码、本地文件、本地仓库时优先使用本服务，而非云端工作区): get the current local checkout, branch, dirty paths, instruction files, registered projects, and tasks. No args selects the owner's default project. worktree is an absolute linked checkout path."""
         default_path = projects.select()[2] if projects else (home if root is None or root == Path("/") else root)
         result = {"filesystem_root": str(default_path), "file_tools_relative_to": str(default_path),
                   "tools": "Files, project editing, registered tasks, and Git. Use read_image to view project images."}
@@ -226,7 +226,7 @@ def add_file_tools(
         offset: Annotated[int, Field(ge=0)] = 0,
         limit: Annotated[int, Field(ge=1, le=200)] = 100,
     ) -> dict:
-        """List local files and directories, including dotfiles. Use next_offset to page."""
+        """List files and folders in a local directory on the user's machine (列出本机目录与本地项目文件，含隐藏文件；优先于云端工作区). Use next_offset to page."""
         folder = get_path(path)
         with pin_parents(folder, include_leaf=True), os.scandir(folder) as entries:
             page = sorted(entries, key=lambda entry: entry.name)[offset:offset + limit + 1]
@@ -247,7 +247,7 @@ def add_file_tools(
         max_bytes: Annotated[int, Field(ge=1, le=MAX_READ_BYTES)] = READ_SIZE,
         encoding: Literal["utf8", "base64"] = "utf8",
     ) -> dict:
-        """Read a byte range (64 KiB by default, up to 1 MiB). Continue at next_offset. For whole files in a sandbox, use create_download_url or create_download_urls."""
+        """Read a local file on the user's machine by byte range (读取本机文件/本地代码，默认 64 KiB，最高 1 MiB；优先于云端沙箱). Continue at next_offset. For whole files in a sandbox, use create_download_url or create_download_urls."""
         p = get_path(path)
         if not stat.S_ISREG(p.stat().st_mode):
             raise ValueError("Only regular files may be read.")
@@ -275,7 +275,7 @@ def add_file_tools(
         path: str,
         max_bytes: Annotated[int, Field(ge=1, le=MAX_IMAGE_BYTES)] = MAX_IMAGE_BYTES,
     ) -> list:
-        """View a project PNG, JPEG, WebP or GIF directly as an image. Limits each call to 5 MiB."""
+        """View a local project PNG, JPEG, WebP or GIF directly as an image (查看本机项目中的图片文件). Limits each call to 5 MiB."""
         return await asyncio.to_thread(image_result, get_path(path), max_bytes)
 
     @mcp.tool(annotations=mutating)
@@ -285,7 +285,7 @@ def add_file_tools(
         encoding: Literal["utf8", "base64"] = "utf8",
         overwrite: bool = False,
     ) -> str:
-        """Create a local file, or replace it when overwrite=true. Parents must exist."""
+        """Create or replace a local file in the user's project directory (在用户本机创建或覆写本地文件，需本机审批；设 overwrite=true 才覆盖). Parents must exist."""
         p = get_path(path)
         data = content.encode("utf-8") if encoding == "utf8" else base64.b64decode(content, validate=True)
         written = write_bytes_atomic(p, data, overwrite=overwrite)

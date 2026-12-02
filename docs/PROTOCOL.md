@@ -32,7 +32,7 @@
 {
   "service": {
     "state": "ready",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "port": 47645,
     "origin": "https://example.trycloudflare.com"
   },
@@ -48,7 +48,8 @@
   "enforcement": "active",
   "mode": "local",
   "capabilities": {
-    "command": true
+    "command": true,
+    "workspaceAdd": true
   },
   "plugins": [
     {
@@ -166,6 +167,14 @@
 请求：`{ "v": 1, "op": "calls.stop", "id": "<activeCall.id>" }`
 - 仅经由本机 Native Messaging 控制面触发，用于用户在 Gemini 网页点击停止无响应时，直接从灵动岛一键终止正在本机执行的命令（及其整棵子进程树）。
 - 响应 `data`：`{ "id": "<activeCall.id>", "stopped": true, "status": "interrupted" }`；若调用已结束则返回 `already_finished` 或 `not_found`。
+
+### 2.7 `projects.add`
+请求：`{ "v": 1, "op": "projects.add", "path": "/workspace/demo", "name": "demo", "makeDefault": false }`
+- 仅通过本机 Native Messaging 控制面调用，且只允许在扩展界面中由用户明确提交表单触发；前端先检查 `dashboard.get` 的 `capabilities.workspaceAdd === true`，扩展方法为 `addWorkspace(path, name = "", makeDefault = false)`。
+- `path` 必须为本机已有、非受保护目录的绝对路径；`name` 为空时由服务端自动生成 ID；首个工作区自动成为默认项。
+- 重复提交相同目录返回已有项；对已有项指定 `makeDefault: true` 会将其更新为默认目录。登记本身**不写权限策略、不自动授予任何新权限**。
+- 成功响应 `data`：`{ "id": "<string>", "path": "<string>", "tasks": ["..."], "isDefault": <boolean> }`，此时目录已落盘并可用于 MCP 调用，前端立即刷新总览并选中该项。
+- 常见错误码：不存在/受保护/非绝对路径返回 `invalid_path`；无效简称返回 `invalid_name`；名称占用/目录重叠/达到 64 个上限返回 `project_conflict`；宿主离线返回 `unavailable`。
 
 ---
 

@@ -16,6 +16,7 @@ const transport = {
   listApprovals: () => mock.listApprovals(),
   decideApproval: (id, decision) => mock.decideApproval(id, decision),
   listActivity: (cursor = null) => mock.listActivity(cursor),
+  addWorkspace: (path, name = "", makeDefault = false) => mock.addWorkspace(path, name, makeDefault),
 };
 
 const overlay = mountGeminiBridgeOverlay({

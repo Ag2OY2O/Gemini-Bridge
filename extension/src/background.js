@@ -2,6 +2,7 @@
 // 安全边界：严格校验消息来自本扩展在 https://gemini.google.com 顶层帧内的内容脚本，仅白名单转发 v1 控制面操作。
 
 import {
+  addWorkspace,
   decideApproval,
   getDashboard,
   listActivity,
@@ -35,6 +36,8 @@ async function handleOperation(message, sender) {
   switch (op) {
     case "dashboard.get":
       return getDashboard();
+    case "projects.add":
+      return addWorkspace(message.path, message.name, message.makeDefault);
     case "policy.save":
       return saveProjectPolicy(message.projectId, message.policy, message.revision);
     case "approvals.list":

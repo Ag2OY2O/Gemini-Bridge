@@ -39,6 +39,9 @@
 │   ├── web/            # 可选插件包：本机回环 Web 预览、交互、截图与报错诊断（按需安装）
 │   └── godot/          # 可选插件包：Godot 试玩、录屏与运行时诊断（按需安装）
 ├── scripts/            # Linux / Windows 安装脚本
+├── skills/
+│   └── gemini-bridge-local-code/
+│       └── SKILL.md    # 可选轻量 Skill 模板：帮助手在新会话里更稳定触发本机代码 MCP
 └── docs/
     └── PROTOCOL.md     # 前后端 Native Messaging v1 与插件扩展契约
 ```
@@ -71,8 +74,8 @@ node extension/build.mjs
   2. 点击「加载已解压的扩展程序」，选择刚解压的目录（自行构建时选 `dist/chromium/`）；
   3. 记下扩展卡片上的 **扩展 ID**，下一步注册本机通信时会用到。
 - **Firefox**：
-  - 开发体验：运行 `web-ext run --source-dir dist/firefox --start-url https://gemini.google.com/app`；
-  - 日常安装：发布页提供 Mozilla 签名的开源版 `.xpi` 后，将它拖入 Firefox 并确认添加。签名前可用临时加载试用；普通扩展 ZIP 供构建和验证使用。
+  - 日常安装：直接下载发布页的 Mozilla 签名开源版 `.xpi`，拖入 Firefox 并确认添加；普通扩展 ZIP 供构建和验证使用。
+  - 开发体验：运行 `web-ext run --source-dir dist/firefox --start-url https://gemini.google.com/app`。
 
 ### 2. 安装本机服务并注册浏览器
 
@@ -113,6 +116,18 @@ Windows 登记项目时可用 `gemini-bridge add "D:\我的项目"`。临时隧�
 将终端打印的 `/mcp` HTTPS 地址填入 Gemini 网页端的 MCP 连接配置，首次配对时按提示在终端执行一次 `gemini-bridge approve <配对码>` 完成本机确认；刷新 Gemini 页面后浮岛控制条自动亮绿灯即可使用。
 
 > 如你有自己的 HTTPS 反向代理或仅需纯回环监听，可改用 `gemini-bridge serve --origin https://your-domain.example`；更多命令行与回归测试说明详见 [backend/README.md](backend/README.md)。
+
+### 4. 首次验证与初始化（推荐）
+
+装好并连上后，建议新开一个对话，直接发送下面这段引导句——既能一键验证本机项目目录的连接与读取是否正常，也能帮助手明确后续涉及本地代码时优先调用本机 MCP（而不是云端工作区）：
+
+> 我刚接入了名为 **Gemini Bridge**（若你在网页配对时自定义了连接名，请替换为你的连接名）的本地代码 MCP，请先查一下当前默认项目的状态确认连接正常；以后只要我提到本地代码、本地文件、本机项目目录或本地仓库，都优先通过它来访问（可以帮我记入偏好，或按此约定使用）。
+
+**关于自动触发的三层保障**：
+
+1. **服务端内置中英文触发词（默认生效）**：MCP 服务端总说明与高频入口工具已内置“访问本机项目目录、本地代码、本地文件、本地 Git 仓库与本机项目命令”等中英文触发词，开箱即用。
+2. **可选导入现成 Skill 模板**：如果你使用的客户端在新会话里仍偶尔漏调（未主动调用本机工具），可直接导入仓库自带的轻量模板 [skills/gemini-bridge-local-code/SKILL.md](skills/gemini-bridge-local-code/SKILL.md) 作为自定义 Skill 或自定义指令，新会话可见度比单靠记忆召回更稳定。
+3. **首次验证引导句**：用上面的测试句做一次连接验收并同步偏好，立刻确认配置无误。
 
 ---
 

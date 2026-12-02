@@ -92,6 +92,10 @@ const ICON_PATHS = {
       },
     ],
   ],
+  plus: [["path", { d: "M12 5v14M5 12h14" }]],
+  folder: [
+    ["path", { d: "M3.5 7.5a2 2 0 0 1 2-2h4.2l1.8 2H18.5a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-9Z" }],
+  ],
 };
 
 function svgIcon(name, size = 14, extraClass = "") {
@@ -924,12 +928,21 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   transition: background-color 0.14s ease, border-color 0.14s ease;
 }
 .gb-proj-trigger:hover { background: var(--bg-hover); }
+.gb-proj-trigger[data-accent="cobalt"] {
+  background: var(--cobalt-soft);
+  border-color: color-mix(in srgb, var(--cobalt) 42%, var(--border));
+  color: var(--cobalt-ink);
+}
+.gb-proj-trigger[data-accent="cobalt"]:hover {
+  background: color-mix(in srgb, var(--cobalt) 22%, transparent);
+}
 
 .gb-proj-menu {
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
-  min-width: 148px;
+  min-width: 176px;
+  max-width: 260px;
   padding: 4px;
   border-radius: 12px;
   background: var(--bg);
@@ -963,6 +976,43 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   background: var(--cobalt-soft);
   color: var(--cobalt-ink);
   font-weight: 580;
+}
+.gb-proj-item-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+.gb-proj-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gb-proj-default {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  font-size: 10px;
+  font-weight: 550;
+  color: var(--ink-muted);
+}
+.gb-proj-sep {
+  height: 1px;
+  margin: 3px 6px;
+  background: var(--border);
+}
+.gb-proj-add {
+  color: var(--cobalt-ink);
+  font-weight: 560;
+  justify-content: flex-start;
+  gap: 6px;
+}
+.gb-proj-add:hover {
+  background: var(--cobalt-soft);
+  color: var(--cobalt-ink);
 }
 
 .gb-select {
@@ -1217,6 +1267,167 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
 }
 
 .gb-risk-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* 添加工作区表单 & 空状态卡片 */
+.gb-empty-box {
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 18px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.gb-empty-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.gb-empty-sub {
+  margin: 0 0 4px;
+  font-size: 12px;
+  color: var(--ink-muted);
+  line-height: 1.55;
+}
+
+.gb-ws-box {
+  background: var(--bg-deep);
+  border: 1px solid color-mix(in srgb, var(--cobalt) 36%, var(--border));
+  border-radius: 14px;
+  padding: 15px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  animation: gb-enter 150ms cubic-bezier(0.2, 0.85, 0.25, 1);
+}
+.gb-ws-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.gb-ws-head-main {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.gb-ws-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.gb-ws-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  line-height: 1.48;
+}
+.gb-ws-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.gb-ws-label {
+  font-size: 11.5px;
+  font-weight: 560;
+  color: var(--ink-sec);
+}
+.gb-ws-input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--ink);
+  font: 12.5px/1.4 var(--mono);
+  outline: none;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.gb-ws-input::placeholder {
+  color: var(--ink-muted);
+  font-family: inherit;
+}
+.gb-ws-input:focus {
+  border-color: var(--cobalt);
+  box-shadow: 0 0 0 3px var(--cobalt-soft);
+}
+.gb-ws-input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.gb-ws-check {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--ink-sec);
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+.gb-ws-check:hover {
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+.gb-ws-check[data-checked="true"] {
+  border-color: color-mix(in srgb, var(--cobalt) 46%, transparent);
+  background: color-mix(in srgb, var(--cobalt) 8%, var(--bg));
+  color: var(--ink);
+}
+.gb-ws-check input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: none;
+  border-radius: 5px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--bg-deep);
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.gb-ws-check input[type="checkbox"]:checked {
+  border-color: var(--cobalt);
+  background: var(--cobalt);
+  box-shadow: 0 0 0 3px var(--cobalt-soft);
+}
+.gb-ws-check input[type="checkbox"]:checked::after {
+  content: "";
+  position: absolute;
+  left: 4.5px;
+  top: 1.5px;
+  width: 4px;
+  height: 8px;
+  border: solid #ffffff;
+  border-width: 0 2px 2px 0;
+  transform: rotate(42deg);
+}
+.gb-ws-error {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--danger-soft);
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.48;
+}
+.gb-ws-foot {
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -2363,6 +2574,9 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     // 风险勾选确认框状态：{ kind: "auto_all" | "skip_web", checked: boolean } | null
     riskConfirm: null,
 
+    // 添加工作区表单状态：{ path: string, name: string, makeDefault: boolean, submitting: boolean, error: string } | null
+    workspaceAddForm: null,
+
     selectedConnectionId: "",
     selectedProjectId: "",
     policyDraft: null,
@@ -2554,6 +2768,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     state.moreSettingsOpen = false;
     state.projectMenuOpen = false;
     state.riskConfirm = null;
+    state.workspaceAddForm = null;
     const shouldSmoothCollapse = Boolean(
       lastIsHomeMode && !islandHovered && !state.islandExpanded && !cachedFound?.explicit && !shuttleState.active
     );
@@ -2578,10 +2793,80 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     state.moreSettingsOpen = false;
     state.projectMenuOpen = false;
     state.riskConfirm = null;
+    state.workspaceAddForm = null;
     if (tab === "records") {
       refreshAll(false, true);
     }
     renderAll();
+  }
+
+  function canAddWorkspace(dash = state.dashboard) {
+    return Boolean(dash?.capabilities?.workspaceAdd) && typeof transport.addWorkspace === "function";
+  }
+
+  function openWorkspaceAddForm() {
+    const dash = state.dashboard;
+    if (!canAddWorkspace(dash)) return;
+    state.drawerTab = "settings";
+    state.projectMenuOpen = false;
+    state.riskConfirm = null;
+    state.workspaceAddForm = {
+      path: "",
+      name: "",
+      makeDefault: (dash?.projects?.length ?? 0) === 0,
+      submitting: false,
+      error: "",
+    };
+    renderAll();
+  }
+
+  async function submitWorkspaceAdd() {
+    const form = state.workspaceAddForm;
+    if (!form || form.submitting) return;
+    if (typeof transport.addWorkspace !== "function") {
+      form.error = "当前扩展环境暂不支持添加工作区。";
+      renderTop();
+      return;
+    }
+    const rawPath = String(form.path ?? "").trim();
+    const rawName = String(form.name ?? "").trim();
+    const makeDefault = Boolean(form.makeDefault);
+    if (!rawPath) {
+      form.error = "请填写本机已有目录的绝对路径。";
+      renderTop();
+      return;
+    }
+    form.submitting = true;
+    form.error = "";
+    renderTop();
+    try {
+      const added = await transport.addWorkspace(rawPath, rawName, makeDefault);
+      if (destroyed) return;
+      const nextId = typeof added?.id === "string" && added.id ? added.id : "";
+      if (nextId) state.selectedProjectId = nextId;
+      state.workspaceAddForm = null;
+      state.projectMenuOpen = false;
+      state.riskConfirm = null;
+      await refreshAll(true, false);
+      if (destroyed) return;
+      if (nextId && state.dashboard?.projects?.some((p) => p.id === nextId)) {
+        state.selectedProjectId = nextId;
+        syncPolicySelection(true);
+        renderAll();
+      }
+      showToast(
+        added?.isDefault
+          ? `工作区「${nextId || rawPath}」已就绪并设为默认`
+          : `工作区「${nextId || rawPath}」已添加并选中`
+      );
+    } catch (err) {
+      if (destroyed) return;
+      if (state.workspaceAddForm) {
+        state.workspaceAddForm.submitting = false;
+        state.workspaceAddForm.error = err?.message || "添加工作区失败，请检查目录路径后重试。";
+        renderTop();
+      }
+    }
   }
 
   let observedPill = null;
@@ -4007,6 +4292,138 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     return box;
   }
 
+  function renderWorkspaceAddBox() {
+    const formState = state.workspaceAddForm;
+    const win = isWindowsPlatform();
+    const form = el("form", {
+      class: "gb-ws-box",
+      role: "dialog",
+      "aria-label": "添加工作区",
+      novalidate: "novalidate",
+    });
+
+    form.append(
+      el("div", { class: "gb-ws-head" }, [
+        el("div", { class: "gb-ws-head-main" }, [
+          el("span", { class: "gb-icon-badge", "data-tone": "cobalt" }, [svgIcon("folder", 14)]),
+          el("h4", { class: "gb-ws-title", text: "添加工作区" }),
+        ]),
+      ]),
+      el("p", {
+        class: "gb-ws-hint",
+        text: "登记本机已有目录后即可在灵动岛切换和配置权限；新工作区默认不自动授予新权限。",
+      })
+    );
+
+    const pathInput = document.createElement("input");
+    pathInput.type = "text";
+    pathInput.className = "gb-ws-input";
+    pathInput.name = "workspace-path";
+    pathInput.setAttribute("data-field", "workspace-path");
+    pathInput.setAttribute("autocomplete", "off");
+    pathInput.setAttribute("spellcheck", "false");
+    pathInput.placeholder = sampleProjectPath(win);
+    pathInput.value = formState.path || "";
+    pathInput.disabled = Boolean(formState.submitting);
+
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.className = "gb-ws-input";
+    nameInput.name = "workspace-name";
+    nameInput.setAttribute("data-field", "workspace-name");
+    nameInput.setAttribute("autocomplete", "off");
+    nameInput.setAttribute("spellcheck", "false");
+    nameInput.placeholder = "留空按目录名自动命名";
+    nameInput.value = formState.name || "";
+    nameInput.disabled = Boolean(formState.submitting);
+
+    const defCheckbox = document.createElement("input");
+    defCheckbox.type = "checkbox";
+    defCheckbox.setAttribute("data-field", "workspace-default");
+    defCheckbox.checked = Boolean(formState.makeDefault);
+    defCheckbox.disabled = Boolean(formState.submitting);
+
+    const defLabel = el(
+      "label",
+      { class: "gb-ws-check", "data-checked": String(Boolean(formState.makeDefault)) },
+      [defCheckbox, el("span", { text: "设为默认工作区（若同目录已存在则切换为默认）" })]
+    );
+
+    const cancelBtn = el("button", {
+      type: "button",
+      class: "gb-btn-ghost",
+      disabled: Boolean(formState.submitting),
+      text: "取消",
+    });
+    cancelBtn.addEventListener("click", () => {
+      if (state.workspaceAddForm?.submitting) return;
+      state.workspaceAddForm = null;
+      renderAll();
+    });
+
+    const submitBtn = el("button", {
+      type: "submit",
+      class: "gb-btn-primary",
+      "data-action": "submit-workspace-add",
+      disabled: Boolean(formState.submitting) || !String(formState.path || "").trim(),
+      text: formState.submitting ? "添加中…" : "添加工作区",
+    });
+
+    const handleFieldKeyDown = (ev) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (!state.workspaceAddForm?.submitting) {
+          state.workspaceAddForm = null;
+          renderAll();
+        }
+      } else if (ev.key === "Enter" && !ev.isComposing) {
+        ev.stopPropagation();
+      }
+    };
+
+    pathInput.addEventListener("input", () => {
+      formState.path = pathInput.value;
+      submitBtn.disabled = Boolean(formState.submitting) || !String(formState.path || "").trim();
+    });
+    pathInput.addEventListener("keydown", handleFieldKeyDown);
+
+    nameInput.addEventListener("input", () => {
+      formState.name = nameInput.value;
+    });
+    nameInput.addEventListener("keydown", handleFieldKeyDown);
+
+    defCheckbox.addEventListener("change", () => {
+      formState.makeDefault = defCheckbox.checked;
+      defLabel.setAttribute("data-checked", String(formState.makeDefault));
+    });
+
+    form.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      submitWorkspaceAdd();
+    });
+
+    form.append(
+      el("label", { class: "gb-ws-field" }, [
+        el("span", { class: "gb-ws-label", text: "本机目录绝对路径 *" }),
+        pathInput,
+      ]),
+      el("label", { class: "gb-ws-field" }, [
+        el("span", { class: "gb-ws-label", text: "工作区名称（可选）" }),
+        nameInput,
+      ]),
+      defLabel
+    );
+
+    if (formState.error) {
+      form.append(el("div", { class: "gb-ws-error", role: "alert", text: formState.error }));
+    }
+
+    form.append(el("div", { class: "gb-ws-foot" }, [cancelBtn, submitBtn]));
+    return form;
+  }
+
   function renderSetupGuideContent() {
     const dash = state.dashboard;
     const svcReady = !state.transportError && dash?.service?.state === "ready";
@@ -4162,7 +4579,15 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       el("span", { text: drawerTitle }),
     ]);
 
-    if (isSettings && dash && dash.projects.length > 1) {
+    const allowWorkspaceAdd = canAddWorkspace(dash);
+    const hasInteractiveProjectMenu = Boolean(
+      isSettings &&
+        dash &&
+        dash.service?.state === "ready" &&
+        (dash.projects.length > 1 || (dash.projects.length === 1 && allowWorkspaceAdd))
+    );
+
+    if (hasInteractiveProjectMenu) {
       const chev = svgIcon("chevRight", 11, "gb-chev");
       chev.setAttribute("data-open", String(state.projectMenuOpen));
       const trigger = el(
@@ -4172,9 +4597,9 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           class: "gb-proj-trigger",
           "aria-haspopup": "listbox",
           "aria-expanded": String(state.projectMenuOpen),
-          "aria-label": "切换项目",
+          "aria-label": allowWorkspaceAdd ? "切换或添加工作区" : "切换项目",
         },
-        [el("span", { text: state.selectedProjectId }), chev]
+        [el("span", { text: state.selectedProjectId || dash.projects[0]?.id || "" }), chev]
       );
       trigger.addEventListener("click", () => {
         state.projectMenuOpen = !state.projectMenuOpen;
@@ -4183,7 +4608,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
 
       const wrap = el("div", { class: "gb-select-wrap" }, [trigger]);
       if (state.projectMenuOpen) {
-        const menu = el("div", { class: "gb-proj-menu", role: "listbox", "aria-label": "选择项目" });
+        const menu = el("div", { class: "gb-proj-menu", role: "listbox", "aria-label": "选择工作区" });
         for (const p of dash.projects) {
           const selected = p.id === state.selectedProjectId;
           const item = el(
@@ -4193,9 +4618,13 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
               class: "gb-proj-item",
               role: "option",
               "aria-selected": String(selected),
+              title: p.path || p.id,
             },
             [
-              el("span", { text: p.id }),
+              el("span", { class: "gb-proj-item-main" }, [
+                el("span", { class: "gb-proj-item-name", text: p.id }),
+                p.isDefault ? el("span", { class: "gb-proj-default", text: "默认" }) : null,
+              ]),
               selected ? el("span", { class: "gb-chip-dot" }) : null,
             ]
           );
@@ -4203,14 +4632,43 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
             state.selectedProjectId = p.id;
             state.projectMenuOpen = false;
             state.riskConfirm = null;
+            state.workspaceAddForm = null;
             syncPolicySelection(true);
             renderAll();
           });
           menu.append(item);
         }
+        if (allowWorkspaceAdd) {
+          menu.append(el("div", { class: "gb-proj-sep", role: "separator" }));
+          const addItem = el(
+            "button",
+            {
+              type: "button",
+              class: "gb-proj-item gb-proj-add",
+              "data-action": "open-workspace-add",
+            },
+            [el("span", { text: "＋ 添加工作区" })]
+          );
+          addItem.addEventListener("click", () => openWorkspaceAddForm());
+          menu.append(addItem);
+        }
         wrap.append(menu);
       }
       titleWrap.append(wrap);
+    } else if (isSettings && dash && dash.service?.state === "ready" && dash.projects.length === 0 && allowWorkspaceAdd && !state.workspaceAddForm) {
+      const addTrigger = el(
+        "button",
+        {
+          type: "button",
+          class: "gb-proj-trigger",
+          "data-accent": "cobalt",
+          "data-action": "open-workspace-add",
+          "aria-label": "添加工作区",
+        },
+        [el("span", { text: "＋ 添加工作区" })]
+      );
+      addTrigger.addEventListener("click", () => openWorkspaceAddForm());
+      titleWrap.append(addTrigger);
     } else if (isSettings && state.selectedProjectId) {
       titleWrap.append(el("span", { class: "gb-chip", text: state.selectedProjectId }));
     }
@@ -4233,8 +4691,33 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       const notInstalled = dash.enforcement !== "active";
       if (dash.service?.state !== "ready") {
         body.append(renderSetupGuideContent());
+      } else if (state.workspaceAddForm) {
+        body.append(renderWorkspaceAddBox());
       } else if (dash.projects.length === 0) {
-        body.append(el("div", { class: "gb-empty", text: `还没有登记项目，请先运行 gemini-bridge add ${sampleProjectPath()}。` }));
+        if (allowWorkspaceAdd) {
+          const addBtn = el(
+            "button",
+            {
+              type: "button",
+              class: "gb-btn-primary",
+              "data-action": "open-workspace-add",
+            },
+            [el("span", { text: "＋ 添加工作区" })]
+          );
+          addBtn.addEventListener("click", () => openWorkspaceAddForm());
+          body.append(
+            el("div", { class: "gb-empty-box" }, [
+              el("div", { class: "gb-empty-title", text: "还没有配置工作区" }),
+              el("p", {
+                class: "gb-empty-sub",
+                text: "添加一个本机已有目录即可开始切换与配置权限；新工作区默认不会自动授予新权限。",
+              }),
+              addBtn,
+            ])
+          );
+        } else {
+          body.append(el("div", { class: "gb-empty", text: `还没有登记项目，请先运行 gemini-bridge add ${sampleProjectPath()}。` }));
+        }
       } else if (!notInstalled && dash.connections.length === 0) {
         body.append(renderSetupGuideContent());
       } else if (state.riskConfirm) {
@@ -5175,6 +5658,9 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         settingsLabel = `${state.selectedProjectId} · ${summary.barLabel}`;
         if (summary.mode === "auto" || summary.elevated) settingsTone = "auto";
         if (summary.detail) settingsTitle = `${state.selectedProjectId} · ${summary.detail}`;
+      } else if (dash && dash.projects.length === 0 && canAddWorkspace(dash)) {
+        settingsLabel = "＋ 添加工作区";
+        settingsTitle = "打开设置添加第一个工作区";
       }
       const settingsBtn = el(
         "button",
@@ -5503,9 +5989,11 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           state.activityNextCursor = actRes.nextCursor ?? null;
         }
       }
+      if (destroyed) return;
       syncPolicySelection(resetDraft);
       ensureRunningPoll();
     } catch (error) {
+      if (destroyed) return;
       state.transportError = error?.message || "未连接到本机服务";
       state.dashboard = null;
       state.approvals = [];
@@ -5513,11 +6001,14 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       state.activityNextCursor = null;
     } finally {
       state.loading = false;
+      if (destroyed) return;
       const nextSig = JSON.stringify({
         err: state.transportError,
         st: state.dashboard?.service?.state,
         enf: state.dashboard?.enforcement,
         proj: state.selectedProjectId,
+        projs: (state.dashboard?.projects ?? []).map((p) => `${p.id}:${p.isDefault ? 1 : 0}`),
+        wsAdd: Boolean(state.dashboard?.capabilities?.workspaceAdd),
         rev: state.policyRevision,
         conns: state.dashboard?.connections?.length ?? 0,
         activeCalls: (state.dashboard?.activeCalls ?? []).map((c) => c?.id || c?.action || c?.tool),
@@ -5529,7 +6020,11 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       });
       if (!silent || nextSig !== lastSilentSig) {
         lastSilentSig = nextSig;
-        renderAll();
+        if (silent && state.workspaceAddForm) {
+          renderBottom();
+        } else {
+          renderAll();
+        }
       }
     }
   }
@@ -5549,6 +6044,11 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       } else if (state.projectMenuOpen) {
         state.projectMenuOpen = false;
         renderTop();
+      } else if (state.workspaceAddForm) {
+        if (!state.workspaceAddForm.submitting) {
+          state.workspaceAddForm = null;
+          renderAll();
+        }
       } else if (state.riskConfirm) {
         state.riskConfirm = null;
         renderTop();
@@ -5584,8 +6084,9 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     }
     // 提前刷新停泊坐标接力（防止点击 <a> 发起新对话触发跨文档重载时丢掉起飞位置）
     onPageHide();
-    if (state.allowMenuItemId) {
+    if (state.allowMenuItemId || state.projectMenuOpen) {
       state.allowMenuItemId = null;
+      state.projectMenuOpen = false;
       renderTop();
     }
     if (state.islandExpanded && !state.drawerTab) {

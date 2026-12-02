@@ -17,6 +17,7 @@ import tempfile
 import time
 from urllib.parse import parse_qs, urlsplit
 
+from workspace_add_checks import verify_workspace_add
 from owner_stop_checks import TASK_SCRIPT, verify_owner_stop
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
@@ -329,6 +330,8 @@ async def smoke(folder, mode, record):
                     time.sleep(0.05)
                 assert after["enforcement"] == "active" and after["plugins"] == []
                 assert after["policies"][0]["policy"]["plugins"] == {}
+            row = native("dashboard.get")["policies"][0]
+            await verify_workspace_add(base, folder, tokens[0], native, row, state / "projects.json")
             print(f"PASS {mode}, native host manifests and frames, authenticated MCP, policy, and approvals")
         finally:
             if proc.poll() is None:

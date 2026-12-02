@@ -2,10 +2,11 @@
 
 export const SCENARIOS = [
   { id: "pending", label: "待审批（通用核心 · 无插件）" },
+  { id: "single_workspace", label: "单工作区（可添加第二个）" },
   { id: "with_godot_plugin", label: "待审批（已装 Godot 插件）" },
   { id: "host_missing", label: "首次未安装（新手引导）" },
   { id: "offline", label: "服务离线" },
-  { id: "empty", label: "空项目列表" },
+  { id: "empty", label: "空项目列表（0 工作区）" },
   { id: "denied", label: "已拒绝" },
   { id: "expired", label: "已过期 / 失效" },
   { id: "not_installed", label: "后端未接拦截" },
@@ -244,6 +245,7 @@ function buildScenarioState(scenarioId) {
       dashboard: {
         service: { state: "ready", version: "0.1.0", port: 47645 },
         registry: "ready",
+        capabilities: { command: true, workspaceAdd: true },
         projects: [],
         plugins: [],
         enforcement: "active",
@@ -254,6 +256,27 @@ function buildScenarioState(scenarioId) {
       },
       approvals: [],
       activities: [],
+    };
+  }
+
+  if (scenarioId === "single_workspace") {
+    return {
+      failTransport: false,
+      conflictNextSave: false,
+      dashboard: {
+        service: { state: "ready", version: "0.1.0", port: 47645 },
+        registry: "ready",
+        capabilities: { command: true, workspaceAdd: true },
+        projects: [baseProjects[0]],
+        plugins: [],
+        enforcement: "active",
+        connections: [baseConnections[0]],
+        policies: [basePolicies[0]],
+        pendingCount: 0,
+        mode: "preview",
+      },
+      approvals: [],
+      activities: baseActivities.slice(0, 2),
     };
   }
 
@@ -390,7 +413,7 @@ function buildScenarioState(scenarioId) {
     dashboard: {
       service: { state: "ready", version: "0.1.0", port: 47645 },
       registry: "ready",
-      capabilities: { command: true },
+      capabilities: { command: true, workspaceAdd: true },
       projects: baseProjects,
       plugins: installedPlugins,
       enforcement: "active",
@@ -618,5 +641,62 @@ export class MockWorkbenchBackend {
     const nextOffset = offset + slice.length;
     const nextCursor = nextOffset < this.state.activities.length ? String(nextOffset) : null;
     return { items: clone(slice), nextCursor };
+  }
+
+  async addWorkspace(rawPath, rawName = "", makeDefault = false) {
+    await new Promise((r) => setTimeout(r, 150));
+    this._checkTransport();
+    const dash = this.state.dashboard;
+    if (!dash || dash.service?.state !== "ready") {
+      throw makeErr("unavailable", "本机权限服务未就绪。");
+    }
+    const normalizedPath = String(rawPath ?? "").trim().replace(/[\\/]+$/, "") || String(rawPath ?? "").trim();
+    const isAbsolute = /^(\/|[a-zA-Z]:[\\/])/.test(normalizedPath);
+    if (!normalizedPath || !isAbsolute) {
+      throw makeErr("invalid_path", "请提供本机已有目录的绝对路径（如 /workspace/my-app 或 D:\\projects\\my-app）。");
+    }
+    const existingByPath = dash.projects.find((p) => p.path === normalizedPath);
+    if (existingByPath) {
+      if (makeDefault) {
+        for (const p of dash.projects) p.isDefault = p.id === existingByPath.id;
+      }
+      return clone(existingByPath);
+    }
+    let id = String(rawName ?? "").trim();
+    if (!id) {
+      const parts = normalizedPath.split(/[\\/]/).filter(Boolean);
+      id = parts[parts.length - 1] || "workspace";
+    }
+    if (!/^[a-zA-Z0-9._-]{1,64}$/.test(id)) {
+      throw makeErr("invalid_name", "工作区名称仅支持 1-64 位字母、数字、点、横线或下划线。");
+    }
+    if (dash.projects.some((p) => p.id === id)) {
+      throw makeErr("project_conflict", `工作区名称「${id}」已被其他目录占用，请更换名称。`);
+    }
+    const shouldDefault = Boolean(makeDefault) || dash.projects.length === 0;
+    if (shouldDefault) {
+      for (const p of dash.projects) p.isDefault = false;
+    }
+    const created = {
+      id,
+      path: normalizedPath,
+      tasks: [],
+      isDefault: shouldDefault,
+    };
+    dash.projects.push(created);
+    this.state.activities.unshift({
+      id: `act_ws_${Date.now()}`,
+      approvalId: null,
+      connectionId: dash.connections?.[0]?.id ?? "",
+      source: "Gemini Bridge",
+      projectId: id,
+      action: "projects.add",
+      actionLabel: "添加工作区",
+      status: "succeeded",
+      createdAt: new Date().toISOString(),
+      summary: `已登记工作区「${id}」（${normalizedPath}），默认不自动授予新权限`,
+      log: `path=${normalizedPath}\nisDefault=${shouldDefault}`,
+    });
+    return clone(created);
   }
 }

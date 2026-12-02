@@ -1,3 +1,5 @@
+import contextvars
+from contextlib import contextmanager
 import json
 import os
 import subprocess
@@ -49,8 +51,25 @@ def git_has_head(path):
 class Projects:
     """The owner registers trusted checkouts and task commands outside the shared root."""
     def __init__(self, config, root, bridge):
-        self.config = json.loads(Path(config).read_text(encoding="utf-8"))
-        self.guard, _ = build_path_guard(root, bridge)
+        self._snapshot = contextvars.ContextVar("project_registry_snapshot", default=None)
+        self._config = json.loads(Path(config).read_text(encoding="utf-8"))
+        self.guard, self.protected = build_path_guard(root, bridge)
+
+    @property
+    def config(self):
+        return self._snapshot.get() or self._config
+
+    @config.setter
+    def config(self, value):
+        self._config = value
+
+    @contextmanager
+    def snapshot(self):
+        token = self._snapshot.set(self.config)
+        try:
+            yield
+        finally:
+            self._snapshot.reset(token)
 
     def checkouts(self, main):
         result = {}

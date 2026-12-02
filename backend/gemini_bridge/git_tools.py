@@ -167,7 +167,7 @@ def add_git_tools(mcp, root: Path, bridge_dir: Path, projects) -> None:
         timeout_seconds: Annotated[float, Field(ge=1.0, le=60.0)] = 15.0,
         max_output_chars: Annotated[int, Field(ge=500, le=MAX_GIT_OUTPUT_CHARS)] = 16000,
     ) -> dict:
-        """Run read-only Git inspection commands (status, log, diff, show, branches, remotes, etc.) on a local repository. Relative repo_path starts in the default project checkout."""
+        """Run read-only Git inspection commands on a local repository (查看本机 Git 仓库状态、提交日志、diff、分支、blame 等: status, log, diff, show, branches, remotes, etc.). Relative repo_path starts in the default project checkout."""
         repo_dir = projects.file_path(repo_path)
         if not repo_dir.is_dir():
             raise FileNotFoundError(f"Repository directory does not exist: {repo_dir}")
@@ -208,7 +208,7 @@ def add_git_tools(mcp, root: Path, bridge_dir: Path, projects) -> None:
         timeout_seconds: Annotated[float, Field(ge=1.0, le=180.0)] = 60.0,
         max_output_chars: Annotated[int, Field(ge=500, le=MAX_GIT_OUTPUT_CHARS)] = 16000,
     ) -> dict:
-        """Run a state-changing or network Git command (fetch, pull, push, switch, checkout, commit, merge, etc.) on a local repository. Relative repo_path starts in the default project checkout. Never passes through a shell."""
+        """Run a state-changing or network Git command on a local repository (对本机 Git 仓库执行提交、切换分支、拉取、推送等操作: fetch, pull, push, switch, checkout, commit, merge, etc.). Relative repo_path starts in the default project checkout. Never passes through a shell."""
         if subcommand not in _EXEC_SUBCOMMANDS:
             raise ValueError(f"Unsupported git subcommand: {subcommand}")
         repo_dir = projects.file_path(repo_path)

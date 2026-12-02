@@ -95,6 +95,7 @@
     extensionId: ext.runtime.id || "",
     browserKind: globalThis.location?.protocol === "https:" && !globalThis.browser ? "chromium" : "firefox",
     iconUrl: ext.runtime.getURL("icons/icon.svg"),
+    addWorkspace: (path, name = "", makeDefault = false) => sendOp("projects.add", { path, name, makeDefault }),
     getDashboard: () => sendOp("dashboard.get"),
     saveProjectPolicy: (projectId, policy, revision) =>
       sendOp("policy.save", { projectId, policy, revision }),

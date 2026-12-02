@@ -152,7 +152,7 @@ def add_edit_tools(mcp, projects):
     def read_lines(path: str, start_line: Annotated[int, Field(ge=1)] = 1,
                    max_lines: Annotated[int, Field(ge=1, le=400)] = 100,
                    project: str | None = None, worktree: str | None = None) -> dict:
-        """Read numbered ranges (1-based) of a registered project's UTF-8 file. Returns exact text, next_line and whole-file sha256 for apply_patch."""
+        """Read numbered lines (1-based) of a local UTF-8 source/project file (按行号读取本机项目代码/文本文件). Returns exact text, next_line and whole-file sha256 for apply_patch."""
         _, _, checkout = projects.select(project, worktree)
         return lines_at(projects.path(checkout, path), start_line, max_lines)
 
@@ -161,14 +161,14 @@ def add_edit_tools(mcp, projects):
         files: Annotated[list[FilePage], Field(min_length=1, max_length=12)],
         project: str | None = None, worktree: str | None = None,
     ) -> dict:
-        """Read up to 12 UTF-8 project file ranges in one call. Each result includes its full-file sha256 for apply_patch, numbered range and next_line. Paths stay in the selected checkout; a failed file is reported separately without losing other results."""
+        """Batch-read up to 12 local project UTF-8 file ranges in one call (批量读取本机项目多个代码/文本文件). Each result includes its full-file sha256 for apply_patch, numbered range and next_line. Paths stay in the selected checkout; a failed file is reported separately without losing other results."""
         return await asyncio.to_thread(_read_batch, projects, files, project, worktree)
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False))
     def apply_patch(path: str, expected_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")],
                     edits: Annotated[list[Edit], Field(min_length=1, max_length=24)],
                     dry_run: bool = False, project: str | None = None, worktree: str | None = None) -> dict:
-        """Replace exact old_text with new_text in one existing project file; all edits refer to the original. Rejects stale hashes, ambiguous or overlapping matches. Optional start_line disambiguates; dry_run previews the unified diff."""
+        """Edit an existing local project file by replacing exact old_text with new_text (精准修改本机代码/项目文件，优先使用，会弹出本机 Diff 审批); all edits refer to the original. Rejects stale hashes, ambiguous or overlapping matches. Optional start_line disambiguates; dry_run previews the unified diff."""
         _, _, checkout = projects.select(project, worktree)
         dest = projects.path(checkout, path)
         return patch_at(dest, str(dest.relative_to(checkout)), expected_sha256, edits, dry_run)

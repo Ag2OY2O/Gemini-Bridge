@@ -10,6 +10,8 @@ from . import __version__
 from .control_store import Problem, Store
 from .settings import read_json, state_dir
 
+from .workspace_admin import WorkspaceError, native_add
+
 MAX_REQUEST = 8192
 MAX_REPLY = 1024 * 1024 - 1
 
@@ -41,7 +43,7 @@ def dashboard(directory, store, instance, service):
         data = (
             store.catalog(instance) if store else read_json(directory / "projects.json", {"projects": {}, "default": None})
         )
-        capabilities = data.get("capabilities", {}) if store else {}
+        capabilities = dict(data.get("capabilities", {}), workspaceAdd=bool(data.get("workspaceEndpoint"))) if store else {}
         plugins = data.get("plugins", []) if store else []
         for name, p in list(data["projects"].items())[:64]:
             projects.append(
@@ -78,6 +80,7 @@ def dispatch(request):
         return error("version", "Unsupported native protocol version.")
     fields = {
         "dashboard.get": set(),
+        "projects.add": {"path"},
         "policy.save": {"projectId", "policy", "revision"},
         "approvals.list": set(),
         "approvals.decide": {"id", "decision"},
@@ -87,6 +90,8 @@ def dispatch(request):
     op = request.get("op")
     if not isinstance(op, str) or op not in fields:
         return error("unsupported", "Unknown native operation.")
+    if op == "projects.add":
+        fields[op] |= set(request) & {"name", "makeDefault"}
     if op == "approvals.list" and "cursor" in request:
         fields[op] = {"cursor"}
     if request.keys() != fields[op] | {"v", "op"}:
@@ -100,6 +105,8 @@ def dispatch(request):
             data = dashboard(directory, store, instance, service)
         elif not store:
             return error("unavailable", "本机权限服务未就绪。")
+        elif op == "projects.add":
+            data = native_add(store.catalog(instance), request)
         elif op == "policy.save":
             catalog = store.catalog(instance)
             data = store.save(
@@ -116,7 +123,7 @@ def dispatch(request):
         else:
             data = store.activity(request["cursor"])
         return {"v": 1, "ok": True, "data": data}
-    except Problem as exc:
+    except (Problem, WorkspaceError) as exc:
         return error(exc.code, str(exc))
     except (TypeError, ValueError, KeyError, RecursionError):
         return error("invalid_request", "Invalid control data.")

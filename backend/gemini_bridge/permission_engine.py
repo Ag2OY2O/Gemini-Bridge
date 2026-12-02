@@ -136,6 +136,10 @@ class Permissions:
             raise PermissionError("Transfer target or permission changed.")
 
     async def call(self, cid, name, arguments):
+        with self.projects.snapshot():
+            return await self._snapshot_call(cid, name, arguments)
+
+    async def _snapshot_call(self, cid, name, arguments):
         self.identity(cid)
         tool = self.mcp._tool_manager.get_tool(name)
         if not tool:
@@ -351,6 +355,10 @@ class Permissions:
             return reply
 
     async def run_approved(self, row):
+        with self.projects.snapshot():
+            return await self._snapshot_run_approved(row)
+
+    async def _snapshot_run_approved(self, row):
         aid, cid, name = row["id"], row["cid"], row["action"]
         try:
             self.identity(cid)

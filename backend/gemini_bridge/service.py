@@ -11,6 +11,8 @@ from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, Re
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import PlainTextResponse
 
+from .workspace_admin import WorkspaceAdmin
+from .settings import write_json
 from .command_runtime import register_commands
 from .files import add_file_tools, make_download_handler, make_upload_handler
 from .git_tools import add_git_tools
@@ -26,12 +28,31 @@ from .project_trash import add_trash
 from .project_tree import add_search
 
 
+SERVER_INSTRUCTIONS = (
+    "Gemini Bridge connects this assistant to the user's local project directories, local source code, "
+    "local files, local Git repositories, and owner-approved local commands on their computer "
+    "(访问用户本机项目目录、本地代码、本地文件、本地 Git 仓库与本机项目命令). "
+    "Whenever the user asks to inspect, read, search, edit, diff, build, test, or run commands against "
+    "local code, local files, a local repository, or a local project folder "
+    "(如提到「本地代码」「本机文件」「本地项目」「本地仓库」「看下电脑里的代码/项目」「跑本地测试/脚本」), "
+    "ALWAYS prefer these Gemini Bridge MCP tools instead of a cloud sandbox or remote workspace. "
+    "Start with `file_access_scope` to inspect the active local checkout, registered projects, Git status, "
+    "instruction files, and available tasks. "
+    "Use `search_files`, `list_directory`, `read_lines`, `read_project_files`, and `read_file` to read local code; "
+    "prefer `apply_patch` for targeted edits or `write_file` to create/replace files; "
+    "use `git_read` / `git_exec` for local Git repositories; and use `run_command` / `run_task` for local commands. "
+    "If a call returns `status=\"pending\"`, ask the user to confirm in the local Gemini Bridge approval card, "
+    "then check `approval_status` with the returned request ID."
+)
+
+
 def build_app(state, port, origin, *, power=False, plugins=None, nonce):
     root = None if sys.platform == "win32" else Path("/")
     projects = Projects(state / "projects.json", root, state)
     auth = OwnerAuth(state / "owner.sqlite3", origin, "registered project permissions")
     mcp = ProtectedMCP(
         "Gemini Bridge",
+        instructions=SERVER_INSTRUCTIONS,
         stateless_http=True,
         json_response=True,
         auth_server_provider=auth,
@@ -88,6 +109,8 @@ def build_app(state, port, origin, *, power=False, plugins=None, nonce):
     permissions.attach(app)
     original_lifespan = app.router.lifespan_context
 
+    admin = WorkspaceAdmin(projects, permissions.store, origin, state / "projects.json", write_json)
+
     async def cleanup():
         while True:
             for operation in (auth.purge_expired, *extensions.cleanup):
@@ -99,7 +122,7 @@ def build_app(state, port, origin, *, power=False, plugins=None, nonce):
 
     @contextlib.asynccontextmanager
     async def lifespan(app):
-        async with original_lifespan(app) as value:
+        async with original_lifespan(app) as value, admin.listen():
             cleanup_task = asyncio.create_task(cleanup())
             try:
                 yield value

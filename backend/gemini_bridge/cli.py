@@ -55,6 +55,7 @@ def registered_tasks(path):
 
 def edit_projects(directory, args):
     from .files import build_path_guard
+    from .workspace_admin import workspace_root
 
     registry = config(directory)
     projects = registry["projects"]
@@ -63,10 +64,7 @@ def edit_projects(directory, args):
         if os.name == "nt":
             from .platform_files import validate_windows_path
             validate_windows_path(args.path)
-        root = guard(str(args.path.expanduser().absolute()))
-        if (root == Path(root.anchor) or not root.is_dir() or Path.home().is_relative_to(root)
-            or any(path.is_relative_to(root) for path in protected)):
-            raise ValueError("Register a specific project directory outside protected paths.")
+        root = workspace_root(str(args.path.expanduser().absolute()), guard, protected)
         name = args.name or re.sub(r"[^a-zA-Z0-9_-]+", "-", root.name).strip("-") or "project"
         if not NAME.fullmatch(name):
             raise ValueError("Project IDs use 1–64 letters, digits, hyphens, or underscores.")

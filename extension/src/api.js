@@ -84,4 +84,7 @@ export const decideApproval = (id, decision) => request("approvals.decide", { id
 
 export const listActivity = (cursor = null) => request("activity.list", { cursor });
 
+export const addWorkspace = (path, name = "", makeDefault = false) =>
+  request("projects.add", { path, name, makeDefault });
+
 export const stopCall = (id) => request("calls.stop", { id });
