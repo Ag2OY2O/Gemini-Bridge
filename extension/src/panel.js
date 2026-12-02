@@ -1064,6 +1064,14 @@ function setupControls() {
 
     $("desktop-service-start")?.addEventListener("click", async () => {
       if (state.desktopServiceBusy) return;
+      const portText = ($("desktop-port-input")?.value ?? "").trim();
+      if (portText) {
+        const parsedPort = Number.parseInt(portText, 10);
+        if (!Number.isFinite(parsedPort) || parsedPort < 1024 || parsedPort > 65535) {
+          showToast("端口必须在 1024–65535 之间", "error");
+          return;
+        }
+      }
       state.desktopServiceBusy = true;
       renderDesktopBar();
       try {
@@ -1107,6 +1115,12 @@ function setupControls() {
 
     $("desktop-rotate-secret")?.addEventListener("click", async () => {
       if (state.desktopServiceBusy) return;
+      if (
+        typeof globalThis.confirm === "function" &&
+        !globalThis.confirm("重置私密密钥后旧 MCP 网址会立即失效，且新连接需要在「权限」页重新配置目录授权。确定继续吗？")
+      ) {
+        return;
+      }
       state.desktopServiceBusy = true;
       renderDesktopBar();
       try {

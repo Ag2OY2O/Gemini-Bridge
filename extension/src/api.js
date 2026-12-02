@@ -5,6 +5,8 @@ export const HOST = "com.geminibridge.host";
 
 export function isDesktopApp() {
   try {
+    const proto = globalThis.location?.protocol ?? "";
+    if (proto === "moz-extension:" || proto === "chrome-extension:") return false;
     if (globalThis.__GEMINI_BRIDGE_DESKTOP__ === true) return true;
     if (typeof globalThis.pywebview?.api?.dispatch === "function") return true;
     const search = globalThis.location?.search ?? "";

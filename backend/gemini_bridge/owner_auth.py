@@ -52,6 +52,7 @@ def ensure_secret_url_token(directory, *, rotate: bool = False) -> str:
         token = existing.get("token") if isinstance(existing, dict) else None
         if isinstance(token, str) and len(token) >= 32:
             return token
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     token = secrets.token_urlsafe(32)
     write_json(path, {"token": token, "createdAt": int(time.time())})
     return token

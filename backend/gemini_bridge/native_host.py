@@ -75,7 +75,7 @@ def dashboard(directory, store, instance, service):
     }
 
 
-def dispatch(request):
+def dispatch(request, directory=None):
     if not isinstance(request, dict) or type(request.get("v")) is not int or request["v"] != 1:
         return error("version", "Unsupported native protocol version.")
     fields = {
@@ -97,7 +97,7 @@ def dispatch(request):
     if request.keys() != fields[op] | {"v", "op"}:
         return error("invalid_request", "Unexpected or missing native message fields.")
     try:
-        directory = state_dir()
+        directory = directory if directory is not None else state_dir()
         instance, service = health(directory)
         path = directory / "control.sqlite3"
         store = Store(path) if instance and path.is_file() else None

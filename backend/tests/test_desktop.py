@@ -13,7 +13,11 @@ from unittest.mock import patch
 from mcp.server.auth.provider import AuthorizationParams
 from mcp.shared.auth import OAuthClientInformationFull
 
-from gemini_bridge.cli import named_tunnel
+import os
+import anyio
+from unittest.mock import MagicMock
+
+from gemini_bridge.cli import named_tunnel, start_named_tunnel_process
 from gemini_bridge.control_store import Store
 import threading
 import httpx
@@ -29,6 +33,8 @@ from gemini_bridge.desktop_ui import (
     load_desktop_prefs,
     resolve_skill_dir,
     resolve_ui_dir,
+    sanitize_desktop_prefs,
+    save_desktop_prefs,
 )
 from gemini_bridge.owner_auth import OwnerAuth, SCOPE, ensure_secret_url_token, secret_connection_id
 from gemini_bridge.service import build_app
@@ -70,7 +76,14 @@ class DesktopUiTests(unittest.TestCase):
             resp = conn.getresponse()
             body = resp.read()
             self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.getheader("Cache-Control"), "no-store")
             self.assertIn(b"desktop-bar", body)
+
+            # 非法 Host 头必须被 403 拒绝（防止 DNS Rebinding）
+            conn.request("GET", "/index.html?desktop=1", headers={"Host": "evil.example.com"})
+            resp_host = conn.getresponse()
+            resp_host.read()
+            self.assertEqual(resp_host.status, 403)
 
             # 禁止访问目录列表或越权路径
             conn.request("GET", "/icons/")
@@ -360,6 +373,93 @@ class DesktopUiTests(unittest.TestCase):
             g3 = SingleInstanceGuard(sd)
             self.assertTrue(g3.acquire())
             g3.release()
+
+    def test_named_tunnel_passes_token_via_env_not_argv(self):
+        fake_proc = MagicMock()
+        fake_proc.poll.return_value = None
+        fake_proc.stdout.read1.return_value = b""
+        secret_tok = "cf-secret-token-value-xyz"
+        with patch("gemini_bridge.cli._find_cloudflared", return_value="/usr/bin/cloudflared"),              patch("subprocess.Popen", return_value=fake_proc) as popen_mock:
+            origin, proc = start_named_tunnel_process(secret_tok, "https://mcp.example.com", 47645)
+            self.assertEqual(origin, "https://mcp.example.com")
+            self.assertIs(proc, fake_proc)
+            argv = popen_mock.call_args.args[0]
+            env = popen_mock.call_args.kwargs["env"]
+            self.assertNotIn("--token", argv)
+            self.assertNotIn(secret_tok, argv)
+            self.assertEqual(env.get("TUNNEL_TOKEN"), secret_tok)
+
+    def test_prefs_port_range_auto_mkdir_and_no_env_mutation(self):
+        self.assertIsNone(sanitize_desktop_prefs({"port": 80})["port"])
+        self.assertIsNone(sanitize_desktop_prefs({"port": 1023})["port"])
+        self.assertEqual(sanitize_desktop_prefs({"port": 1024})["port"], 1024)
+        self.assertEqual(sanitize_desktop_prefs({"port": 65535})["port"], 65535)
+        self.assertIsNone(sanitize_desktop_prefs({"port": 70000})["port"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fresh_dir = Path(tmp) / "uninitialized" / "state"
+            self.assertFalse(fresh_dir.exists())
+            save_desktop_prefs(fresh_dir, {"mode": "serve", "authMode": "secret-url", "port": 48000})
+            self.assertTrue((fresh_dir / "desktop_prefs.json").is_file())
+            tok = ensure_secret_url_token(fresh_dir)
+            self.assertGreaterEqual(len(tok), 32)
+            self.assertTrue((fresh_dir / "secret_url.json").is_file())
+
+            # dispatch 显式传入目录，不应篡改进程级 GEMINI_BRIDGE_STATE_DIR
+            sentinel = os.environ.get("GEMINI_BRIDGE_STATE_DIR")
+            api = DesktopBridgeApi(fresh_dir)
+            reply = api.dispatch({"v": 1, "op": "dashboard.get"})
+            self.assertTrue(reply["ok"])
+            self.assertEqual(os.environ.get("GEMINI_BRIDGE_STATE_DIR"), sentinel)
+
+    def test_secret_url_notifications_cancelled_cancels_running_call(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            write_json(state / "projects.json", {"default": None, "projects": {}})
+            origin = "https://cancel.example.com"
+            secret = ensure_secret_url_token(state)
+            cid = secret_connection_id(secret)
+            app = build_app(
+                state, 47645, origin,
+                plugins=[], nonce="nonce-c", auth_mode="secret-url", secret_token=secret,
+            )
+            # 从已安装的 CommandCancellation 中注册一个模拟正在运行的命令作用域
+            route = next(r for r in app.routes if getattr(r, "path", None) == f"/mcp/{secret}")
+            cancellation = None
+            # 直接在闭包里定位 CommandCancellation 实例（不依赖闭包槽位顺序）
+            for cell in route.app.__closure__ or ():
+                if hasattr(cell.cell_contents, "calls") and hasattr(cell.cell_contents, "cancel_notification"):
+                    cancellation = cell.cell_contents
+                    break
+            self.assertIsNotNone(cancellation)
+
+            async def exercise():
+                headers = {
+                    "host": "cancel.example.com",
+                    "accept": "application/json, text/event-stream",
+                    "content-type": "application/json",
+                }
+                async with app.router.lifespan_context(app):
+                    scope = anyio.CancelScope()
+                    cancellation.calls[(cid, 99)] = scope
+                    try:
+                        transport = httpx.ASGITransport(app=app)
+                        async with httpx.AsyncClient(transport=transport, base_url=origin) as client:
+                            resp = await client.post(
+                                f"/mcp/{secret}",
+                                headers=headers,
+                                json={
+                                    "jsonrpc": "2.0",
+                                    "method": "notifications/cancelled",
+                                    "params": {"requestId": 99, "reason": "user aborted"},
+                                },
+                            )
+                            self.assertEqual(resp.status_code, 202, resp.text)
+                            self.assertTrue(scope.cancel_called)
+                    finally:
+                        cancellation.calls.pop((cid, 99), None)
+
+            asyncio.run(exercise())
 
 
 if __name__ == "__main__":

@@ -85,7 +85,7 @@ Windows 请在日常登录的普通用户 PowerShell 中执行，确保 Edge 或
 ```powershell
 pwsh -ExecutionPolicy Bypass -File .\scripts\install.ps1 -ChromeId <扩展ID>
 
-# 若配合官方 Windows Gemini 桌面客户端使用（无需浏览器扩展），可安装独立桌面审批伴侣并创建桌面快捷方式：
+# 若配合官方 Windows Gemini 桌面客户端使用（无需浏览器扩展），推荐通过脚本（或 editable 方式 `pip install -e ./backend[desktop]`）安装独立桌面审批伴侣并创建桌面快捷方式：
 pwsh -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Desktop -Shortcut
 ```
 

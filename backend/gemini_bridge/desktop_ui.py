@@ -13,7 +13,6 @@ import http.server
 import json
 import os
 import re
-import socketserver
 import sqlite3
 import subprocess
 import sys
@@ -156,16 +155,24 @@ def copy_to_clipboard(text: str) -> bool:
 
 
 class _ReadOnlyStaticHandler(http.server.SimpleHTTPRequestHandler):
-    """仅提供 UI 目录白名单静态文件的最小回环 HTTP 处理器，禁止目录浏览与写操作。"""
+    """仅提供 UI 目录白名单静态文件的最小回环 HTTP 处理器，校验 Host、禁用缓存与目录浏览。"""
 
     def log_message(self, format, *args):  # noqa: A002
         return
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
 
     def list_directory(self, path):
         self.send_error(403, "Directory listing is disabled")
         return None
 
     def send_head(self):
+        expected_host = f"127.0.0.1:{self.server.server_address[1]}"
+        if (self.headers.get("Host") or "").strip() != expected_host:
+            self.send_error(403, "Invalid Host header")
+            return None
         parsed = urlsplit(self.path)
         rel = parsed.path.lstrip("/") or "index.html"
         target = Path(self.translate_path(rel)).resolve()
@@ -185,7 +192,7 @@ class LocalStaticAssetServer:
     def __init__(self, ui_dir: Path):
         self.ui_dir = ui_dir.resolve()
         handler = functools.partial(_ReadOnlyStaticHandler, directory=str(self.ui_dir))
-        self._httpd = socketserver.TCPServer(("127.0.0.1", 0), handler)
+        self._httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self._httpd.allow_reuse_address = True
         self.port = self._httpd.server_address[1]
         self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
@@ -223,7 +230,7 @@ def sanitize_desktop_prefs(raw: dict | None) -> dict:
     if port_raw not in (None, ""):
         try:
             val = int(port_raw)
-            if 1 <= val <= 65535:
+            if 1024 <= val <= 65535:
                 port = val
         except (TypeError, ValueError):
             port = None
@@ -242,6 +249,7 @@ def load_desktop_prefs(directory: Path) -> dict:
 
 
 def save_desktop_prefs(directory: Path, prefs: dict) -> dict:
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     cleaned = sanitize_desktop_prefs(prefs)
     write_json(directory / "desktop_prefs.json", cleaned)
     return cleaned
@@ -512,19 +520,8 @@ class DesktopBridgeApi:
         return self._user_pinned
 
     def dispatch(self, request: dict) -> dict:
-        """与浏览器 Native Messaging 完全一致的控制面分发。"""
-        if self._directory is not None:
-            # 单元测试或自定义状态目录支持
-            old = os.environ.get("GEMINI_BRIDGE_STATE_DIR")
-            os.environ["GEMINI_BRIDGE_STATE_DIR"] = str(self._directory)
-            try:
-                return native_host.dispatch(request)
-            finally:
-                if old is None:
-                    os.environ.pop("GEMINI_BRIDGE_STATE_DIR", None)
-                else:
-                    os.environ["GEMINI_BRIDGE_STATE_DIR"] = old
-        return native_host.dispatch(request)
+        """与浏览器 Native Messaging 完全一致的控制面分发（显式传递状态目录，无全局 env 竞态）。"""
+        return native_host.dispatch(request, directory=self._directory)
 
     def get_desktop_info(self) -> dict:
         directory = self.directory
@@ -681,16 +678,32 @@ class DesktopBridgeApi:
 
 
 class SingleInstanceGuard:
-    """防止 Windows 桌面伴侣重复启动多份互相抢锁，重复启动时自动唤起已有窗口。"""
+    """防止桌面伴侣重复启动多份互相抢锁（Windows 用命名互斥锁，POSIX 用 fcntl.flock），重复启动时自动唤起已有窗口。"""
 
     def __init__(self, directory: Path):
         self.directory = directory
         self.wakeup_file = directory / "desktop_wakeup"
+        self.lock_file = directory / "desktop.lock"
         self._handle = None
+        self._lock_fh = None
         self.acquired = False
 
     def acquire(self) -> bool:
         if sys.platform != "win32":
+            import fcntl
+
+            self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            fh = self.lock_file.open("a", encoding="utf-8")
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                fh.close()
+                self.acquired = False
+                return False
+            except OSError:
+                fh.close()
+                raise
+            self._lock_fh = fh
             self.acquired = True
             return True
         import ctypes
@@ -712,12 +725,24 @@ class SingleInstanceGuard:
 
     def signal_existing(self) -> None:
         try:
-            self.directory.mkdir(parents=True, exist_ok=True)
+            self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             self.wakeup_file.write_text(str(time.time()), encoding="utf-8")
         except OSError:
             pass
 
     def release(self) -> None:
+        if self._lock_fh is not None:
+            try:
+                import fcntl
+
+                fcntl.flock(self._lock_fh, fcntl.LOCK_UN)
+            except Exception:
+                pass
+            try:
+                self._lock_fh.close()
+            except Exception:
+                pass
+            self._lock_fh = None
         if self._handle and sys.platform == "win32":
             import ctypes
 
@@ -726,6 +751,7 @@ class SingleInstanceGuard:
             except Exception:
                 pass
             self._handle = None
+        self.acquired = False
 
 
 class ApprovalWatcher:

@@ -178,8 +178,11 @@ def start_named_tunnel_process(token, origin, port):
     executable = _find_cloudflared()
     if executable is None:
         raise ValueError("未找到 cloudflared，请先安装并加入 PATH（Windows 可运行 winget install Cloudflare.cloudflared）。")
+    env = os.environ.copy()
+    env["TUNNEL_TOKEN"] = cleaned_token
     proc = subprocess.Popen(
-        [executable, "tunnel", "--no-autoupdate", "run", "--token", cleaned_token],
+        [executable, "tunnel", "--no-autoupdate", "run"],
+        env=env,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
