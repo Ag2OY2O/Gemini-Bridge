@@ -342,7 +342,7 @@ class ServiceController:
 
             def on_ready(origin, service, mcp_path="/mcp", auth_mode="oauth"):
                 with self._lock:
-                    if self._run_seq != seq:
+                    if self._run_seq != seq or stop_event.is_set():
                         return
                     self._service = service
                     self._origin = origin
@@ -389,15 +389,16 @@ class ServiceController:
                             if token_val:
                                 t_origin, t_proc = start_named_tunnel_process(token_val, origin_val, resolved_port)
                             else:
-                                t_origin, t_proc = start_quick_tunnel_process(resolved_port)
-                            if stop_event.is_set():
-                                stop_tunnel_process(t_proc)
-                                return
+                                t_origin, t_proc = start_quick_tunnel_process(resolved_port, stop_event=stop_event)
                             with self._lock:
-                                self._tunnel_proc = t_proc
-                                self._tunnel_origin = t_origin
-                                self._tunnel_key = tkey
-                            external_tunnel = (t_origin, t_proc)
+                                if not stop_event.is_set():
+                                    self._tunnel_proc = t_proc
+                                    self._tunnel_origin = t_origin
+                                    self._tunnel_key = tkey
+                                    external_tunnel = (t_origin, t_proc)
+                            if external_tunnel is None:
+                                stop_tunnel_process(t_proc)
+                                raise InterruptedError("Tunnel startup cancelled.")
                     if external_tunnel is not None:
                         run_fn(
                             self.directory,

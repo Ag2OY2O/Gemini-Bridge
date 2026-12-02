@@ -374,6 +374,37 @@ class DesktopUiTests(unittest.TestCase):
             self.assertTrue(g3.acquire())
             g3.release()
 
+    def test_stop_cancels_quick_tunnel_before_it_reports_an_address(self):
+        reading_output = threading.Event()
+        tunnel_exited = threading.Event()
+
+        def read_output(_size):
+            reading_output.set()
+            tunnel_exited.wait()
+            return b""
+
+        proc = MagicMock()
+        proc.stdout.read1.side_effect = read_output
+        proc.poll.return_value = None
+        proc.terminate.side_effect = tunnel_exited.set
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, {"GEMINI_BRIDGE_TUNNEL_TOKEN": ""}),
+            patch("gemini_bridge.cli._find_cloudflared", return_value="cloudflared"),
+            patch("gemini_bridge.cli.subprocess.Popen", return_value=proc),
+        ):
+            controller = ServiceController(Path(tmp))
+            try:
+                self.assertTrue(controller.start({"mode": "tunnel", "port": 47645})["ok"])
+                self.assertTrue(reading_output.wait(2))
+                stopped = controller.stop()
+                self.assertEqual(stopped["lifecycle"], "stopped")
+                proc.terminate.assert_called_once()
+            finally:
+                tunnel_exited.set()
+                controller.stop()
+
     def test_named_tunnel_passes_token_via_env_not_argv(self):
         fake_proc = MagicMock()
         fake_proc.poll.return_value = None

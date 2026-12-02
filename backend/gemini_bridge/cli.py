@@ -12,6 +12,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 from . import __version__
@@ -121,7 +122,7 @@ def stop_tunnel_process(proc):
             proc.wait()
 
 
-def start_quick_tunnel_process(port):
+def start_quick_tunnel_process(port, *, stop_event=None):
     """静默启动 Cloudflare Quick Tunnel，返回 (origin_url, proc)。"""
     executable = _find_cloudflared()
     if executable is None:
@@ -151,10 +152,18 @@ def start_quick_tunnel_process(port):
                 result.put((None, tail[-500:].decode(errors="replace")))
 
         threading.Thread(target=drain, daemon=True).start()
-        try:
-            url, error = result.get(timeout=45)
-        except queue.Empty:
-            raise ValueError("等待 Cloudflare 临时隧道地址超时，请检查网络连接后重试。") from None
+        deadline = time.monotonic() + 45
+        while True:
+            if stop_event is not None and stop_event.is_set():
+                raise InterruptedError("Quick Tunnel startup cancelled.")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ValueError("等待 Cloudflare 临时隧道地址超时，请检查网络连接后重试。")
+            try:
+                url, error = result.get(timeout=min(remaining, 0.1) if stop_event is not None else remaining)
+                break
+            except queue.Empty:
+                continue
         if error is not None:
             if "429" in error or "Too Many Requests" in error:
                 raise ValueError(
