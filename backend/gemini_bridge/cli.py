@@ -90,52 +90,160 @@ def edit_projects(directory, args):
     print(name)
 
 
-@contextlib.contextmanager
-def quick_tunnel(port):
-    executable = shutil.which("cloudflared")
+def _find_cloudflared():
+    found = shutil.which("cloudflared")
+    if found:
+        return found
+    if os.name == "nt":
+        candidates = [
+            Path(sys.executable).resolve().parents[1] / "bin" / "cloudflared.exe",
+            Path(os.environ.get("LOCALAPPDATA", "")) / "GeminiBridge" / "install" / "bin" / "cloudflared.exe",
+        ]
+        for candidate in candidates:
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+
+
+def stop_tunnel_process(proc):
+    """优雅终止 cloudflared 子进程。"""
+    if proc is None:
+        return
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+def start_quick_tunnel_process(port):
+    """静默启动 Cloudflare Quick Tunnel，返回 (origin_url, proc)。"""
+    executable = _find_cloudflared()
     if executable is None:
-        raise ValueError("Install cloudflared and put it on PATH to use a Quick Tunnel.")
-    with subprocess.Popen(
+        raise ValueError("未找到 cloudflared，请先安装并加入 PATH。")
+    proc = subprocess.Popen(
         [executable, "tunnel", "--no-autoupdate", "--config", os.devnull,
          "--url", f"http://127.0.0.1:{port}"],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-    ) as proc:
-        try:
-            result = queue.Queue(maxsize=1)
-            def drain():
-                tail = b""
-                reported = False
-                while chunk := proc.stdout.read1(4096):
-                    if not reported:
-                        tail = (tail + chunk)[-16384:]
-                        match = TUNNEL_URL.search(tail)
-                        if match:
-                            result.put((match.group().decode(), None))
-                            reported = True
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        creationflags=_NO_WINDOW,
+    )
+    try:
+        result = queue.Queue(maxsize=1)
+
+        def drain():
+            tail = b""
+            reported = False
+            while chunk := proc.stdout.read1(4096):
                 if not reported:
-                    result.put((None, tail[-500:].decode(errors="replace")))
+                    tail = (tail + chunk)[-16384:]
+                    match = TUNNEL_URL.search(tail)
+                    if match:
+                        result.put((match.group().decode(), None))
+                        reported = True
+            if not reported:
+                result.put((None, tail[-500:].decode(errors="replace")))
 
-            threading.Thread(target=drain, daemon=True).start()
-            try:
-                url, error = result.get(timeout=45)
-            except queue.Empty:
-                raise ValueError("Timed out waiting for the Quick Tunnel URL.") from None
-            if error is not None:
-                raise ValueError("cloudflared did not provide a Quick Tunnel URL. " + error)
-            yield url, proc
-        finally:
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
+        threading.Thread(target=drain, daemon=True).start()
+        try:
+            url, error = result.get(timeout=45)
+        except queue.Empty:
+            raise ValueError("等待 Cloudflare 临时隧道地址超时，请检查网络连接后重试。") from None
+        if error is not None:
+            if "429" in error or "Too Many Requests" in error:
+                raise ValueError(
+                    "Cloudflare 免费临时隧道申请过于频繁（HTTP 429 限流），请等待 15–30 秒后重试，或在高级选项配置固定隧道 Token。"
+                )
+            raise ValueError("cloudflared 未返回隧道地址：" + error.strip())
+        return url, proc
+    except BaseException:
+        stop_tunnel_process(proc)
+        raise
 
 
-def run(directory, args):
+def start_named_tunnel_process(token, origin, port):
+    """静默启动 Cloudflare Named Tunnel，返回 (validated_origin, proc)。"""
+    cleaned_token = (token or "").strip()
+    if not cleaned_token:
+        raise ValueError("Named Tunnel 需要提供非空的 --tunnel-token（或 GEMINI_BRIDGE_TUNNEL_TOKEN）。")
+    validated = validate_origin(origin, port)
+    if not validated.startswith("https://"):
+        raise ValueError("使用 --tunnel-token 固定隧道时，必须同时指定 --origin https://<你的域名>。")
+    executable = _find_cloudflared()
+    if executable is None:
+        raise ValueError("未找到 cloudflared，请先安装并加入 PATH（Windows 可运行 winget install Cloudflare.cloudflared）。")
+    proc = subprocess.Popen(
+        [executable, "tunnel", "--no-autoupdate", "run", "--token", cleaned_token],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        creationflags=_NO_WINDOW,
+    )
+    try:
+        tail = bytearray()
+
+        def drain():
+            while chunk := proc.stdout.read1(4096):
+                tail.extend(chunk)
+                if len(tail) > 8192:
+                    del tail[:-8192]
+
+        threading.Thread(target=drain, daemon=True).start()
+        deadline = threading.Event()
+        for _ in range(15):
+            if proc.poll() is not None:
+                detail = tail[-500:].decode(errors="replace").strip()
+                raise ValueError("cloudflared Named Tunnel 启动失败：" + (detail or f"exit {proc.returncode}"))
+            deadline.wait(0.1)
+        return validated, proc
+    except BaseException:
+        stop_tunnel_process(proc)
+        raise
+
+
+@contextlib.contextmanager
+def quick_tunnel(port):
+    url, proc = start_quick_tunnel_process(port)
+    try:
+        yield url, proc
+    finally:
+        stop_tunnel_process(proc)
+
+
+@contextlib.contextmanager
+def named_tunnel(token, origin, port):
+    """启动 Cloudflare Named Tunnel，配合固定 HTTPS 域名使用，避免重启换址。"""
+    validated, proc = start_named_tunnel_process(token, origin, port)
+    try:
+        yield validated, proc
+    finally:
+        stop_tunnel_process(proc)
+
+
+def _resolve_tunnel_context(mode, args, port):
+    origin_arg = getattr(args, "origin", None) or os.environ.get("GEMINI_BRIDGE_ORIGIN")
+    token_arg = getattr(args, "tunnel_token", None) or os.environ.get("GEMINI_BRIDGE_TUNNEL_TOKEN")
+    if mode == "tunnel":
+        if token_arg:
+            return named_tunnel(token_arg, origin_arg, port)
+        return quick_tunnel(port)
+    return contextlib.nullcontext((validate_origin(origin_arg, port), None))
+
+
+def run(directory, args, *, mode=None, on_ready=None, stop_event=None, external_tunnel=None):
+    from .owner_auth import ensure_secret_url_token
     from .service import server
 
+    run_mode = mode or args.command
+    auth_mode = getattr(args, "auth", None) or "oauth"
+    if auth_mode not in ("oauth", "secret-url"):
+        raise ValueError(f"Unsupported auth mode: {auth_mode!r}")
     port = port_number(args.port)
     with state_lock(directory), socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         if not (directory / "projects.json").exists():
@@ -144,26 +252,80 @@ def run(directory, args):
         listener.setsockopt(socket.SOL_SOCKET, option, 1)
         listener.bind(("127.0.0.1", port))
         listener.listen(128)
-        tunnel = quick_tunnel(port) if args.command == "tunnel" else contextlib.nullcontext((
-            validate_origin(args.origin or os.environ.get("GEMINI_BRIDGE_ORIGIN"), port), None,
-        ))
+        tunnel = (
+            contextlib.nullcontext(external_tunnel)
+            if external_tunnel is not None
+            else _resolve_tunnel_context(run_mode, args, port)
+        )
         with tunnel as (origin, cloudflared):
             nonce = secrets.token_urlsafe(24)
-            service = server(directory, port, origin, power=args.enable_power,
-                             plugins=[] if args.no_plugins else args.plugin, nonce=nonce)
+            secret_token = ensure_secret_url_token(directory) if auth_mode == "secret-url" else None
+            mcp_path = f"/mcp/{secret_token}" if secret_token else "/mcp"
+            service = server(
+                directory, port, origin, power=args.enable_power,
+                plugins=[] if args.no_plugins else args.plugin, nonce=nonce,
+                auth_mode=auth_mode, secret_token=secret_token,
+            )
             runtime = directory / "runtime.json"
-            write_json(runtime, {"port": port, "origin": origin, "nonce": nonce})
+            write_json(runtime, {
+                "port": port, "origin": origin, "nonce": nonce,
+                "authMode": auth_mode, "mcpPath": mcp_path,
+            })
+            if on_ready is not None:
+                on_ready(origin, service, mcp_path, auth_mode)
             if cloudflared:
                 def watch():
                     cloudflared.wait()
                     service.should_exit = True
 
                 threading.Thread(target=watch, daemon=True).start()
+            if stop_event is not None:
+                def watch_stop():
+                    stop_event.wait()
+                    service.should_exit = True
+
+                threading.Thread(target=watch_stop, daemon=True).start()
             try:
-                print(f"MCP endpoint: {origin}/mcp", flush=True)
+                print(f"MCP endpoint: {origin}{mcp_path}", flush=True)
                 service.run(sockets=[listener])
             finally:
                 runtime.unlink(missing_ok=True)
+
+
+def run_app(directory, args):
+    """一体化托管模式：由桌面伴侣界面统一控制 serve/tunnel 启动、停止与授权模式。"""
+    from .desktop_ui import ServiceController, SingleInstanceGuard, load_desktop_prefs, run_desktop_companion
+
+    guard = SingleInstanceGuard(directory)
+    if not guard.acquire():
+        guard.signal_existing()
+        return
+
+    saved = load_desktop_prefs(directory)
+    initial_config = {
+        "mode": args.mode if args.mode is not None else saved["mode"],
+        "authMode": args.auth if args.auth is not None else saved["authMode"],
+        "origin": args.origin if args.origin is not None else saved["origin"],
+        "tunnelToken": args.tunnel_token if args.tunnel_token is not None else saved["tunnelToken"],
+        "port": args.port if args.port is not None else saved["port"],
+        "noPlugins": bool(args.no_plugins),
+        "plugins": list(args.plugin or []),
+        "enablePower": bool(args.enable_power),
+    }
+    controller = ServiceController(directory, initial_config)
+    if not args.no_autostart:
+        controller.start(initial_config)
+    try:
+        run_desktop_companion(
+            directory,
+            controller=controller,
+            use_tray=not args.no_tray,
+            start_hidden=args.start_hidden,
+            on_shutdown=controller.stop,
+        )
+    finally:
+        controller.stop()
+        guard.release()
 
 
 def approve(directory, ticket):
@@ -200,15 +362,37 @@ def main(argv=None):
     commands.add_parser("approve", help="Approve the OAuth link code shown in your browser").add_argument("code")
     install = commands.add_parser("install-host", help="Register the user-level browser native host")
     install.add_argument("--chrome-id", action="append", default=[], help="Chromium extension ID; repeat for multiple IDs")
-    for name in ("serve", "tunnel"):
-        serve = commands.add_parser(name, help="Serve MCP locally" if name == "serve" else "Serve MCP with a temporary HTTPS URL")
+    desktop = commands.add_parser("desktop", help="Launch the standalone desktop approval companion")
+    desktop.add_argument("--no-tray", action="store_true", help="Close directly instead of minimizing to system tray")
+    desktop.add_argument("--start-hidden", action="store_true", help="Start minimized in system tray")
+    for name in ("serve", "tunnel", "app"):
+        help_text = {
+            "serve": "Serve MCP locally",
+            "tunnel": "Serve MCP with Cloudflare HTTPS tunnel (temporary or named)",
+            "app": "Start MCP service, HTTPS tunnel, and standalone desktop companion together",
+        }[name]
+        serve = commands.add_parser(name, help=help_text)
         serve.add_argument("--port", type=int)
         selected = serve.add_mutually_exclusive_group()
         selected.add_argument("--no-plugins", action="store_true")
         selected.add_argument("--plugin", action="append", help="Enable only the named installed plugins")
         serve.add_argument("--enable-power", action="store_true", help="Enable the optional Linux logind tools")
-        if name == "serve":
-            serve.add_argument("--origin", help="Public HTTPS origin when using your own reverse proxy")
+        serve.add_argument("--origin", help="Public HTTPS origin for reverse proxy or Cloudflare Named Tunnel")
+        serve.add_argument(
+            "--auth",
+            choices=("oauth", "secret-url"),
+            default=None if name == "app" else "oauth",
+            help="Authentication mode: standard OAuth 2.1 or 256-bit secret-url for direct desktop client linking",
+        )
+        if name in ("tunnel", "app"):
+            serve.add_argument("--tunnel-token", help="Cloudflare Named Tunnel token for a fixed HTTPS domain")
+        if name == "app":
+            serve.add_argument("--mode", choices=("tunnel", "serve"), default=None,
+                               help="Run with Cloudflare tunnel or local/reverse-proxy serve mode (defaults to saved preference)")
+            serve.add_argument("--no-autostart", action="store_true",
+                               help="Open the desktop companion without auto-starting the MCP service")
+            serve.add_argument("--no-tray", action="store_true", help="Close directly instead of minimizing to system tray")
+            serve.add_argument("--start-hidden", action="store_true", help="Start minimized in system tray")
     argv = list(sys.argv[1:] if argv is None else argv)
     # Older installations issued 32-character base64url codes, including leading hyphens.
     if len(argv) == 2 and argv[0] == "approve" and re.fullmatch(r"-[A-Za-z0-9_-]{31}", argv[1]):
@@ -225,6 +409,20 @@ def main(argv=None):
             from .install_host import install as register
 
             register(directory, args.chrome_id)
+        elif args.command == "desktop":
+            from .desktop_ui import run_desktop_companion
+
+            run_desktop_companion(
+                directory,
+                use_tray=not args.no_tray,
+                start_hidden=args.start_hidden,
+            )
+        elif args.command == "app":
+            prior = signal.signal(signal.SIGTERM, terminate)
+            try:
+                run_app(directory, args)
+            finally:
+                signal.signal(signal.SIGTERM, prior)
         elif args.command in ("serve", "tunnel"):
             prior = signal.signal(signal.SIGTERM, terminate)
             try:

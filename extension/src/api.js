@@ -1,6 +1,53 @@
-// 跨浏览器 Native Messaging v1 客户端（兼容 Firefox browser.* 与 Chrome / Edge / Brave chrome.*）
+// 跨浏览器 Native Messaging v1 + 独立桌面伴侣同进程桥接客户端
+// 兼容 Firefox browser.*、Chrome / Edge / Brave chrome.* 以及 pywebview 桌面伴侣
 
 export const HOST = "com.geminibridge.host";
+
+export function isDesktopApp() {
+  try {
+    if (globalThis.__GEMINI_BRIDGE_DESKTOP__ === true) return true;
+    if (typeof globalThis.pywebview?.api?.dispatch === "function") return true;
+    const search = globalThis.location?.search ?? "";
+    return new URLSearchParams(search).get("desktop") === "1";
+  } catch {
+    return false;
+  }
+}
+
+function waitForDesktopApi(timeoutMs = 5000) {
+  if (typeof globalThis.pywebview?.api?.dispatch === "function") {
+    return Promise.resolve(globalThis.pywebview.api);
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (ok, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      globalThis.removeEventListener?.("pywebviewready", onReady);
+      if (ok) resolve(val);
+      else reject(val);
+    };
+    const onReady = () => {
+      if (typeof globalThis.pywebview?.api?.dispatch === "function") {
+        finish(true, globalThis.pywebview.api);
+      }
+    };
+    const timer = setTimeout(() => {
+      if (typeof globalThis.pywebview?.api?.dispatch === "function") {
+        finish(true, globalThis.pywebview.api);
+      } else {
+        finish(
+          false,
+          Object.assign(new Error("桌面伴侣桥接尚未就绪，请稍后刷新重试。"), {
+            code: "desktop_not_ready",
+          })
+        );
+      }
+    }, timeoutMs);
+    globalThis.addEventListener?.("pywebviewready", onReady, { once: true });
+  });
+}
 
 function classifyNativeError(rawMessage) {
   const text = String(rawMessage ?? "");
@@ -22,7 +69,11 @@ function classifyNativeError(rawMessage) {
   };
 }
 
-function sendNativeRaw(host, payload) {
+async function sendNativeRaw(host, payload) {
+  if (isDesktopApp()) {
+    const api = await waitForDesktopApi();
+    return api.dispatch(payload);
+  }
   if (globalThis.browser?.runtime?.sendNativeMessage) {
     return globalThis.browser.runtime.sendNativeMessage(host, payload).catch((err) => {
       const info = classifyNativeError(err?.message ?? err);
@@ -88,3 +139,54 @@ export const addWorkspace = (path, name = "", makeDefault = false) =>
   request("projects.add", { path, name, makeDefault });
 
 export const stopCall = (id) => request("calls.stop", { id });
+
+// 以下为独立桌面伴侣专属桥接调用（浏览器扩展环境不使用）
+export async function getDesktopInfo() {
+  const api = await waitForDesktopApi();
+  return api.get_desktop_info();
+}
+
+export async function approveLink(rawCode) {
+  const api = await waitForDesktopApi();
+  return api.approve_link(String(rawCode ?? ""));
+}
+
+export async function pickFolderAndAdd() {
+  const api = await waitForDesktopApi();
+  return api.pick_folder_and_add();
+}
+
+export async function copyDesktopText(text) {
+  const api = await waitForDesktopApi();
+  return api.copy_text(String(text ?? ""));
+}
+
+export async function setAlwaysOnTop(enabled) {
+  const api = await waitForDesktopApi();
+  return api.set_always_on_top(Boolean(enabled));
+}
+
+export async function openSkillFolder() {
+  const api = await waitForDesktopApi();
+  return api.open_skill_folder();
+}
+
+export async function startDesktopService(config) {
+  const api = await waitForDesktopApi();
+  return api.start_service(config ?? null);
+}
+
+export async function stopDesktopService() {
+  const api = await waitForDesktopApi();
+  return api.stop_service();
+}
+
+export async function restartDesktopService(config) {
+  const api = await waitForDesktopApi();
+  return api.restart_service(config ?? null);
+}
+
+export async function rotateSecretUrl() {
+  const api = await waitForDesktopApi();
+  return api.rotate_secret_url();
+}

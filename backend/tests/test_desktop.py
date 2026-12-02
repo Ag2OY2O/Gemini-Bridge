@@ -1,0 +1,366 @@
+"""独立桌面审批伴侣与固定域名隧道单元测试。"""
+
+from __future__ import annotations
+
+import asyncio
+import http.client
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from mcp.server.auth.provider import AuthorizationParams
+from mcp.shared.auth import OAuthClientInformationFull
+
+from gemini_bridge.cli import named_tunnel
+from gemini_bridge.control_store import Store
+import threading
+import httpx
+
+from gemini_bridge.desktop_ui import (
+    ApprovalWatcher,
+    DesktopBridgeApi,
+    LocalStaticAssetServer,
+    ServiceController,
+    SingleInstanceGuard,
+    count_pending_links,
+    extract_approval_code,
+    load_desktop_prefs,
+    resolve_skill_dir,
+    resolve_ui_dir,
+)
+from gemini_bridge.owner_auth import OwnerAuth, SCOPE, ensure_secret_url_token, secret_connection_id
+from gemini_bridge.service import build_app
+from gemini_bridge.settings import write_json
+
+
+class DesktopUiTests(unittest.TestCase):
+    def test_extract_approval_code_variants(self):
+        hex_code = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718"
+        self.assertEqual(extract_approval_code(hex_code), hex_code)
+        self.assertEqual(
+            extract_approval_code(f"https://demo-123.trycloudflare.com/owner/{hex_code}"),
+            hex_code,
+        )
+        self.assertEqual(
+            extract_approval_code(f"gemini-bridge approve {hex_code}"),
+            hex_code,
+        )
+        legacy_code = "-AbCdEfGhIjKlMnOpQrStUvWxYz01234"
+        self.assertEqual(extract_approval_code(f"gemini-bridge approve -- {legacy_code}"), legacy_code)
+        self.assertIsNone(extract_approval_code("not-a-valid-code"))
+        self.assertIsNone(extract_approval_code(""))
+
+    def test_resolve_ui_and_skill_dirs(self):
+        ui_dir = resolve_ui_dir()
+        self.assertTrue((ui_dir / "index.html").is_file())
+        self.assertTrue((ui_dir / "panel.js").is_file())
+        skill_dir = resolve_skill_dir()
+        self.assertIsNotNone(skill_dir)
+        self.assertTrue((skill_dir / "SKILL.md").is_file())
+
+    def test_static_server_security_boundaries(self):
+        ui_dir = resolve_ui_dir()
+        srv = LocalStaticAssetServer(ui_dir)
+        srv.start()
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=2)
+            conn.request("GET", "/index.html?desktop=1")
+            resp = conn.getresponse()
+            body = resp.read()
+            self.assertEqual(resp.status, 200)
+            self.assertIn(b"desktop-bar", body)
+
+            # 禁止访问目录列表或越权路径
+            conn.request("GET", "/icons/")
+            resp2 = conn.getresponse()
+            resp2.read()
+            self.assertIn(resp2.status, (403, 404))
+
+            conn.request("GET", "/../build.mjs")
+            resp3 = conn.getresponse()
+            resp3.read()
+            self.assertIn(resp3.status, (403, 404))
+            conn.close()
+        finally:
+            srv.stop()
+
+    def test_desktop_api_approve_link_and_add_folder(self):
+        # 在工作区根目录下创建非受保护测试目录（避免 Windows AppData\Local\Temp 触发安全边界拦截）
+        base = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(dir=base) as proj_parent:
+            state = Path(tmp) / "state"
+            state.mkdir()
+            project_dir = Path(proj_parent) / "demo-project"
+            project_dir.mkdir()
+            origin = "https://demo.example.com"
+            write_json(state / "runtime.json", {"port": 47645, "origin": origin, "nonce": "n1"})
+            write_json(state / "projects.json", {"default": None, "projects": {}})
+
+            auth = OwnerAuth(state / "owner.sqlite3", origin, "registered project permissions")
+            client = OAuthClientInformationFull(
+                client_id="client-1",
+                redirect_uris=["https://oauth-redirect.googleusercontent.com/r/demo"],
+            )
+            params = AuthorizationParams(
+                state="st1",
+                scopes=[SCOPE],
+                code_challenge="challenge",
+                redirect_uri="https://oauth-redirect.googleusercontent.com/r/demo",
+                redirect_uri_provided_explicitly=True,
+                resource=origin + "/mcp",
+            )
+            owner_url = asyncio.run(auth.authorize(client, params))
+            self.assertEqual(count_pending_links(state), 1)
+
+            api = DesktopBridgeApi(state)
+            info = api.get_desktop_info()
+            self.assertEqual(info["mcpEndpoint"], f"{origin}/mcp")
+            self.assertEqual(info["pendingLinks"], 1)
+
+            # 支持直接粘贴完整确认页链接完成批准
+            res = api.approve_link(owner_url)
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(count_pending_links(state), 0)
+
+            # 离线状态添加项目目录
+            add_res = api.add_folder_path(str(project_dir))
+            self.assertTrue(add_res["ok"], add_res)
+            saved = json.loads((state / "projects.json").read_text(encoding="utf-8"))
+            self.assertIn("demo-project", saved["projects"])
+
+    def test_approval_watcher_triggers_once_and_clears(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            store = Store(state / "control.sqlite3")
+            seen_events = []
+            cleared = []
+            watcher = ApprovalWatcher(
+                state,
+                on_new_pending=lambda ids: seen_events.append(ids),
+                on_all_cleared=lambda: cleared.append(True),
+            )
+            self.assertEqual(watcher.poll_once(), set())
+            self.assertEqual(seen_events, [])
+
+            store.sync_links("https://demo.example.com", {"link-1": "Gemini · demo"})
+            # 插入一条待审批记录
+            with store.tx() as db:
+                aid = store.enqueue(
+                    db,
+                    "https://demo.example.com",
+                    "link-1",
+                    "demo",
+                    "write",
+                    ["hello.txt"],
+                    "create file",
+                    "+hi",
+                    {"path": "hello.txt"},
+                    {"digest": "abc"},
+                    1,
+                )
+            self.assertEqual(watcher.poll_once(), {aid})
+            self.assertEqual(seen_events, [[aid]])
+            # 同一待审批不重复弹窗
+            self.assertEqual(watcher.poll_once(), {aid})
+            self.assertEqual(len(seen_events), 1)
+
+            # 拒绝后清空，触发解除临时置顶
+            store.decide(aid, "deny", instance="https://demo.example.com")
+            self.assertEqual(watcher.poll_once(), set())
+            self.assertEqual(cleared, [True])
+
+    def test_named_tunnel_requires_https_origin(self):
+        with self.assertRaises(ValueError):
+            with named_tunnel("fake-token", "http://127.0.0.1:47645", 47645):
+                pass
+        with patch("gemini_bridge.cli._find_cloudflared", return_value=None):
+            with self.assertRaises(ValueError):
+                with named_tunnel("fake-token", "https://mcp.example.com", 47645):
+                    pass
+
+    def test_secret_url_auth_mode_end_to_end(self):
+        base = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(dir=base) as proj_parent:
+            state = Path(tmp)
+            proj = Path(proj_parent) / "secret-demo"
+            proj.mkdir()
+            (proj / "note.txt").write_text("hello secret url", encoding="utf-8")
+            write_json(state / "projects.json", {
+                "default": "secret-demo",
+                "projects": {"secret-demo": {"root": str(proj), "instructions": [], "tasks": {}}},
+            })
+            origin = "https://secret.example.com"
+            secret = ensure_secret_url_token(state)
+            cid = secret_connection_id(secret)
+            app = build_app(
+                state, 47645, origin,
+                plugins=[], nonce="nonce-1", auth_mode="secret-url", secret_token=secret,
+            )
+
+            async def exercise():
+                headers = {
+                    "host": "secret.example.com",
+                    "accept": "application/json, text/event-stream",
+                    "content-type": "application/json",
+                }
+                init_body = {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2025-03-26",
+                        "capabilities": {},
+                        "clientInfo": {"name": "gemini-desktop-test", "version": "1.0"},
+                    },
+                }
+                async with app.router.lifespan_context(app):
+                    transport = httpx.ASGITransport(app=app)
+                    async with httpx.AsyncClient(transport=transport, base_url=origin) as client:
+                        # 裸 /mcp 与错误密钥均必须被 404 拦截，绝不放行
+                        r_bare = await client.post("/mcp", headers=headers, json=init_body)
+                        self.assertEqual(r_bare.status_code, 404)
+                        r_wrong = await client.post("/mcp/wrong-token-1234567890", headers=headers, json=init_body)
+                        self.assertEqual(r_wrong.status_code, 404)
+
+                        # 正确私密路径无需 OAuth 跳转，直接初始化并列出工具
+                        r_init = await client.post(f"/mcp/{secret}", headers=headers, json=init_body)
+                        self.assertEqual(r_init.status_code, 200, r_init.text)
+                        self.assertIn("result", r_init.json())
+
+                        r_tools = await client.post(
+                            f"/mcp/{secret}",
+                            headers=headers,
+                            json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+                        )
+                        self.assertEqual(r_tools.status_code, 200)
+                        tool_names = [t["name"] for t in r_tools.json()["result"]["tools"]]
+                        self.assertIn("read_file", tool_names)
+
+                        # 默认新连接对目录仍保持零权限（read=deny）
+                        call_read = {
+                            "jsonrpc": "2.0",
+                            "id": 3,
+                            "method": "tools/call",
+                            "params": {"name": "read_file", "arguments": {"path": "note.txt"}},
+                        }
+                        r_denied = await client.post(f"/mcp/{secret}", headers=headers, json=call_read)
+                        self.assertEqual(r_denied.status_code, 200)
+                        self.assertTrue(r_denied.json()["result"].get("isError"))
+
+                        # 机主在伴侣里将 read 设为 allow、write 设为 ask
+                        store = Store(state / "control.sqlite3")
+                        store.save(
+                            "secret-demo",
+                            {
+                                "connectionId": cid,
+                                "read": "allow",
+                                "write": "ask",
+                                "delete": "ask",
+                                "push": "deny",
+                                "power": "deny",
+                                "command": "ask",
+                                "commandAllowPrefixes": [],
+                                "tasks": {},
+                                "plugins": {},
+                            },
+                            0,
+                            {"secret-demo": {"root": str(proj), "tasks": {}}},
+                            set(),
+                            commands=True,
+                        )
+
+                        # 读取放行
+                        r_ok = await client.post(f"/mcp/{secret}", headers=headers, json=call_read)
+                        self.assertEqual(r_ok.status_code, 200)
+                        self.assertFalse(r_ok.json()["result"].get("isError", False))
+                        self.assertIn("hello secret url", json.dumps(r_ok.json()))
+
+                        # 写入触发本机审批（pending）
+                        r_pending = await client.post(
+                            f"/mcp/{secret}",
+                            headers=headers,
+                            json={
+                                "jsonrpc": "2.0",
+                                "id": 4,
+                                "method": "tools/call",
+                                "params": {
+                                    "name": "write_file",
+                                    "arguments": {"path": "new.txt", "content": "hi"},
+                                },
+                            },
+                        )
+                        self.assertEqual(r_pending.status_code, 200)
+                        self.assertIn("pending", json.dumps(r_pending.json()))
+                        self.assertFalse((proj / "new.txt").exists())
+
+            asyncio.run(exercise())
+
+    def test_service_controller_lifecycle_and_secret_rotation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            started_calls = []
+
+            def fake_run(directory, args, *, mode=None, on_ready=None, stop_event=None):
+                started_calls.append((mode, args.auth))
+                secret = ensure_secret_url_token(directory) if args.auth == "secret-url" else None
+                mcp_path = f"/mcp/{secret}" if secret else "/mcp"
+                class DummySvc:
+                    should_exit = False
+                svc = DummySvc()
+                if on_ready:
+                    on_ready("https://ctrl.example.com", svc, mcp_path, args.auth)
+                while not stop_event.is_set() and not svc.should_exit:
+                    stop_event.wait(0.05)
+
+            ctrl = ServiceController(state, runner=fake_run)
+            res = ctrl.start({"mode": "tunnel", "authMode": "secret-url"})
+            self.assertTrue(res["ok"])
+            # 等待 fake_run 回调 on_ready
+            for _ in range(40):
+                if ctrl.status()["lifecycle"] == "running":
+                    break
+                threading.Event().wait(0.05)
+            st1 = ctrl.status()
+            self.assertEqual(st1["lifecycle"], "running")
+            self.assertEqual(st1["authMode"], "secret-url")
+            self.assertTrue(st1["mcpEndpoint"].startswith("https://ctrl.example.com/mcp/"))
+            self.assertEqual(load_desktop_prefs(state)["authMode"], "secret-url")
+
+            # 重置私密密钥并自动重启切换新网址
+            ctrl.rotate_secret()
+            for _ in range(40):
+                if ctrl.status()["lifecycle"] == "running":
+                    break
+                threading.Event().wait(0.05)
+            st2 = ctrl.status()
+            self.assertEqual(st2["lifecycle"], "running")
+            self.assertNotEqual(st1["mcpEndpoint"], st2["mcpEndpoint"])
+
+            # 停止服务
+            stopped = ctrl.stop()
+            self.assertTrue(stopped["ok"])
+            self.assertEqual(ctrl.status()["lifecycle"], "stopped")
+            self.assertEqual(len(started_calls), 2)
+
+    def test_single_instance_guard_prevents_duplicates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sd = Path(tmp)
+            g1 = SingleInstanceGuard(sd)
+            g2 = SingleInstanceGuard(sd)
+            self.assertTrue(g1.acquire())
+            try:
+                self.assertFalse(g2.acquire())
+                g2.signal_existing()
+                self.assertTrue((sd / "desktop_wakeup").is_file())
+            finally:
+                g1.release()
+            # 释放后新实例可正常获取锁
+            g3 = SingleInstanceGuard(sd)
+            self.assertTrue(g3.acquire())
+            g3.release()
+
+
+if __name__ == "__main__":
+    unittest.main()

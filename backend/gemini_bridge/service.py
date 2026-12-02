@@ -1,6 +1,7 @@
 """Authenticated MCP over loopback. Browser approval decisions use the native host."""
 import asyncio
 import contextlib
+import hmac
 import logging
 import sys
 from pathlib import Path
@@ -9,6 +10,7 @@ from urllib.parse import urlsplit
 import uvicorn
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.transport_security import TransportSecuritySettings
+from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import PlainTextResponse
 
 from .workspace_admin import WorkspaceAdmin
@@ -17,8 +19,8 @@ from .command_runtime import register_commands
 from .files import add_file_tools, make_download_handler, make_upload_handler
 from .git_tools import add_git_tools
 from .local_runtime import reap_dead_dirs
-from .owner_auth import OwnerAuth, SCOPE
-from .permission_engine import Permissions, ProtectedMCP
+from .owner_auth import OwnerAuth, SCOPE, ensure_secret_url_token, secret_connection_id
+from .permission_engine import Permissions, ProtectedMCP, secret_url_subject
 from .plugins import PluginContext
 from .power_tools import add_power_tools
 from .project_edit import add_edit_tools
@@ -46,32 +48,83 @@ SERVER_INSTRUCTIONS = (
 )
 
 
-def build_app(state, port, origin, *, power=False, plugins=None, nonce):
+class _SecretUrlAuthMiddleware(BaseHTTPMiddleware):
+    """在 secret-url 模式下以常量时间校验路径中的 256 位密钥并绑定连接上下文。"""
+
+    def __init__(self, app, *, secret: str, connection_id: str):
+        super().__init__(app)
+        self._secret = secret
+        self._connection_id = connection_id
+        self._prefix = "/mcp/"
+
+    async def dispatch(self, request, call_next):
+        path = request.url.path
+        if path == "/mcp" or path == "/mcp/":
+            return PlainTextResponse("Not found.", status_code=404, headers={"Cache-Control": "no-store"})
+        if path.startswith(self._prefix):
+            rest = path[len(self._prefix):]
+            seg = rest.split("/", 1)[0]
+            if not hmac.compare_digest(seg, self._secret):
+                return PlainTextResponse("Not found.", status_code=404, headers={"Cache-Control": "no-store"})
+            ctx_token = secret_url_subject.set(self._connection_id)
+            try:
+                return await call_next(request)
+            finally:
+                secret_url_subject.reset(ctx_token)
+        return await call_next(request)
+
+
+def build_app(state, port, origin, *, power=False, plugins=None, nonce, auth_mode="oauth", secret_token=None):
+    if auth_mode not in ("oauth", "secret-url"):
+        raise ValueError(f"Unsupported auth_mode: {auth_mode!r}")
     root = None if sys.platform == "win32" else Path("/")
     projects = Projects(state / "projects.json", root, state)
-    auth = OwnerAuth(state / "owner.sqlite3", origin, "registered project permissions")
-    mcp = ProtectedMCP(
-        "Gemini Bridge",
-        instructions=SERVER_INSTRUCTIONS,
-        stateless_http=True,
-        json_response=True,
-        auth_server_provider=auth,
-        auth=AuthSettings(
-            issuer_url=origin,
-            resource_server_url=origin + "/mcp",
-            client_registration_options=ClientRegistrationOptions(
-                enabled=True, valid_scopes=[SCOPE], default_scopes=[SCOPE],
-                client_secret_expiry_seconds=365 * 86400,
+    secret_cid = None
+    active_secret = None
+    if auth_mode == "secret-url":
+        active_secret = secret_token or ensure_secret_url_token(state)
+        secret_cid = secret_connection_id(active_secret)
+        auth = OwnerAuth(
+            state / "owner.sqlite3",
+            origin,
+            "registered project permissions",
+            extra_connections={secret_cid: f"Gemini 客户端 · {secret_cid[-8:]}"},
+        )
+        mcp = ProtectedMCP(
+            "Gemini Bridge",
+            instructions=SERVER_INSTRUCTIONS,
+            stateless_http=True,
+            json_response=True,
+            streamable_http_path=f"/mcp/{active_secret}",
+            transport_security=TransportSecuritySettings(
+                allowed_hosts=[urlsplit(origin).netloc, f"127.0.0.1:{port}"],
+                allowed_origins=[origin, "https://gemini.google.com"],
             ),
-            revocation_options=RevocationOptions(enabled=True),
-            required_scopes=[SCOPE],
-            validate_token_resource=True,
-        ),
-        transport_security=TransportSecuritySettings(
-            allowed_hosts=[urlsplit(origin).netloc, f"127.0.0.1:{port}"],
-            allowed_origins=[origin, "https://gemini.google.com"],
-        ),
-    )
+        )
+    else:
+        auth = OwnerAuth(state / "owner.sqlite3", origin, "registered project permissions")
+        mcp = ProtectedMCP(
+            "Gemini Bridge",
+            instructions=SERVER_INSTRUCTIONS,
+            stateless_http=True,
+            json_response=True,
+            auth_server_provider=auth,
+            auth=AuthSettings(
+                issuer_url=origin,
+                resource_server_url=origin + "/mcp",
+                client_registration_options=ClientRegistrationOptions(
+                    enabled=True, valid_scopes=[SCOPE], default_scopes=[SCOPE],
+                    client_secret_expiry_seconds=365 * 86400,
+                ),
+                revocation_options=RevocationOptions(enabled=True),
+                required_scopes=[SCOPE],
+                validate_token_resource=True,
+            ),
+            transport_security=TransportSecuritySettings(
+                allowed_hosts=[urlsplit(origin).netloc, f"127.0.0.1:{port}"],
+                allowed_origins=[origin, "https://gemini.google.com"],
+            ),
+        )
     add_file_tools(mcp, root, state, origin, auth.create_upload_ticket, auth.create_download_ticket, projects=projects)
     add_edit_tools(mcp, projects)
     add_search(mcp, projects)
@@ -87,7 +140,8 @@ def build_app(state, port, origin, *, power=False, plugins=None, nonce):
         if not sys.platform.startswith("linux"):
             raise ValueError("Power control requires Linux logind.")
         add_power_tools(mcp, grant=permissions.power_grant)
-    mcp.custom_route("/owner/{ticket}", methods=["GET"])(auth.owner_page)
+    if auth_mode == "oauth":
+        mcp.custom_route("/owner/{ticket}", methods=["GET"])(auth.owner_page)
     mcp.custom_route("/upload/{ticket}", methods=["PUT", "POST"])(
         make_upload_handler(auth.consume_upload_ticket, get_path=projects.guard, authorize=permissions.verify_ticket)
     )
@@ -106,6 +160,8 @@ def build_app(state, port, origin, *, power=False, plugins=None, nonce):
         })
 
     app = mcp.streamable_http_app()
+    if auth_mode == "secret-url" and active_secret and secret_cid:
+        app.add_middleware(_SecretUrlAuthMiddleware, secret=active_secret, connection_id=secret_cid)
     permissions.attach(app)
     original_lifespan = app.router.lifespan_context
 
@@ -141,9 +197,12 @@ def build_app(state, port, origin, *, power=False, plugins=None, nonce):
     return app
 
 
-def server(state, port, origin, *, power=False, plugins=None, nonce):
+def server(state, port, origin, *, power=False, plugins=None, nonce, auth_mode="oauth", secret_token=None):
     reap_dead_dirs(state / ".runs")
-    app = build_app(state, port, origin, power=power, plugins=plugins, nonce=nonce)
+    app = build_app(
+        state, port, origin, power=power, plugins=plugins, nonce=nonce,
+        auth_mode=auth_mode, secret_token=secret_token,
+    )
     return uvicorn.Server(uvicorn.Config(
         app, host="127.0.0.1", port=port, access_log=False,
         proxy_headers=False, timeout_graceful_shutdown=3,

@@ -1,11 +1,13 @@
-// 前端侧栏通信适配层（兼容 Firefox moz-extension: 与 Chrome/Edge chrome-extension:）
-// - 真实扩展内严格只走 ./api.js 原生通信，绝不静默回退到演示假数据；
+// 前端侧栏通信适配层（兼容 Firefox moz-extension:、Chrome/Edge chrome-extension: 与独立桌面伴侣）
+// - 真实扩展与桌面伴侣内严格只走 ./api.js 本机通信，绝不静默回退到演示假数据；
 // - 仅普通网页本地预览（http/file）动态加载 ./mock_fixtures.js，正式扩展包无需打包假数据。
 
 import * as realApi from "./api.js";
 
 const PROTO = globalThis.location?.protocol ?? "";
 export const IS_EXTENSION = PROTO === "moz-extension:" || PROTO === "chrome-extension:";
+export const IS_DESKTOP = !IS_EXTENSION && realApi.isDesktopApp();
+export const IS_LIVE = IS_EXTENSION || IS_DESKTOP;
 
 let mockPromise = null;
 let mockInstance = null;
@@ -24,7 +26,7 @@ async function ensureMock() {
 }
 
 export async function getPreviewScenarios() {
-  if (IS_EXTENSION) return [];
+  if (IS_LIVE) return [];
   await ensureMock();
   return previewScenarios;
 }
@@ -34,7 +36,7 @@ export function getPreviewScenario() {
 }
 
 export async function setPreviewScenario(scenarioId) {
-  if (IS_EXTENSION) return;
+  if (IS_LIVE) return;
   const mock = await ensureMock();
   mock.setScenario(scenarioId);
 }
@@ -50,41 +52,98 @@ function normalizeDashboard(raw) {
     connections: Array.isArray(raw?.connections) ? raw.connections : [],
     policies: Array.isArray(raw?.policies) ? raw.policies : [],
     pendingCount: Number.isFinite(raw?.pendingCount) ? raw.pendingCount : 0,
-    mode: raw?.mode ?? (IS_EXTENSION ? "local" : "preview"),
+    activeCalls: Array.isArray(raw?.activeCalls) ? raw.activeCalls : [],
+    lastToolCall: raw?.lastToolCall ?? null,
+    mode: raw?.mode ?? (IS_LIVE ? "local" : "preview"),
   };
 }
 
 export async function getDashboard() {
-  if (!IS_EXTENSION) return normalizeDashboard(await (await ensureMock()).getDashboard());
+  if (!IS_LIVE) return normalizeDashboard(await (await ensureMock()).getDashboard());
   return normalizeDashboard(await realApi.getDashboard());
 }
 
 export async function addWorkspace(path, name = "", makeDefault = false) {
-  if (!IS_EXTENSION) return (await ensureMock()).addWorkspace(path, name, makeDefault);
+  if (!IS_LIVE) return (await ensureMock()).addWorkspace(path, name, makeDefault);
   return realApi.addWorkspace(path, name, makeDefault);
 }
 
 export async function saveProjectPolicy(projectId, policy, revision) {
-  if (!IS_EXTENSION) return (await ensureMock()).saveProjectPolicy(projectId, policy, revision);
+  if (!IS_LIVE) return (await ensureMock()).saveProjectPolicy(projectId, policy, revision);
   return realApi.saveProjectPolicy(projectId, policy, revision);
 }
 
 export async function listApprovals() {
-  if (!IS_EXTENSION) return (await ensureMock()).listApprovals();
+  if (!IS_LIVE) return (await ensureMock()).listApprovals();
   const res = await realApi.listApprovals();
   return { items: Array.isArray(res?.items) ? res.items : [] };
 }
 
 export async function decideApproval(id, decision) {
-  if (!IS_EXTENSION) return (await ensureMock()).decideApproval(id, decision);
+  if (!IS_LIVE) return (await ensureMock()).decideApproval(id, decision);
   return realApi.decideApproval(id, decision);
 }
 
+export async function stopCall(id) {
+  if (!IS_LIVE) return { ok: true };
+  return realApi.stopCall(id);
+}
+
 export async function listActivity(cursor = null) {
-  if (!IS_EXTENSION) return (await ensureMock()).listActivity(cursor);
+  if (!IS_LIVE) return (await ensureMock()).listActivity(cursor);
   const res = await realApi.listActivity(cursor);
   return {
     items: Array.isArray(res?.items) ? res.items : [],
     nextCursor: res?.nextCursor ?? null,
   };
+}
+
+export async function getDesktopInfo() {
+  if (!IS_DESKTOP) return null;
+  return realApi.getDesktopInfo();
+}
+
+export async function approveLink(rawCode) {
+  if (!IS_DESKTOP) return { ok: false, error: "仅独立桌面伴侣支持此操作" };
+  return realApi.approveLink(rawCode);
+}
+
+export async function pickFolderAndAdd() {
+  if (!IS_DESKTOP) return { ok: false, cancelled: true };
+  return realApi.pickFolderAndAdd();
+}
+
+export async function copyDesktopText(text) {
+  if (!IS_DESKTOP) return { ok: false };
+  return realApi.copyDesktopText(text);
+}
+
+export async function setAlwaysOnTop(enabled) {
+  if (!IS_DESKTOP) return { ok: false };
+  return realApi.setAlwaysOnTop(enabled);
+}
+
+export async function openSkillFolder() {
+  if (!IS_DESKTOP) return { ok: false };
+  return realApi.openSkillFolder();
+}
+
+export async function startDesktopService(config) {
+  if (!IS_DESKTOP) return { ok: false, error: "仅独立桌面伴侣支持此操作" };
+  return realApi.startDesktopService(config);
+}
+
+export async function stopDesktopService() {
+  if (!IS_DESKTOP) return { ok: false, error: "仅独立桌面伴侣支持此操作" };
+  return realApi.stopDesktopService();
+}
+
+export async function restartDesktopService(config) {
+  if (!IS_DESKTOP) return { ok: false, error: "仅独立桌面伴侣支持此操作" };
+  return realApi.restartDesktopService(config);
+}
+
+export async function rotateSecretUrl() {
+  if (!IS_DESKTOP) return { ok: false, error: "仅独立桌面伴侣支持此操作" };
+  return realApi.rotateSecretUrl();
 }

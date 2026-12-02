@@ -37,13 +37,34 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+def secret_connection_id(secret: str) -> str:
+    """为 256 位私密网址模式派生稳定的本地连接 ID。"""
+    return "link-" + digest("secret-url/" + secret)[:32]
+
+
+def ensure_secret_url_token(directory, *, rotate: bool = False) -> str:
+    """读取或生成（可选轮换）保存在本机状态目录的 256 位私密网址密钥。"""
+    from .settings import read_json, write_json
+
+    path = directory / "secret_url.json"
+    if not rotate:
+        existing = read_json(path, {})
+        token = existing.get("token") if isinstance(existing, dict) else None
+        if isinstance(token, str) and len(token) >= 32:
+            return token
+    token = secrets.token_urlsafe(32)
+    write_json(path, {"token": token, "createdAt": int(time.time())})
+    return token
+
+
 class OwnerAuth:
-    def __init__(self, database, issuer, scope_hint):
+    def __init__(self, database, issuer, scope_hint, *, extra_connections=None):
         self.database = database
         self.issuer = issuer
         self.resource = issuer + "/mcp"
         self.scope_hint = scope_hint
         self.ticket_binding = None
+        self.extra_connections = dict(extra_connections or {})
         with self.tx() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS records(
                 kind TEXT, k TEXT, client TEXT, expiry INTEGER, data TEXT,
@@ -219,7 +240,7 @@ class OwnerAuth:
         with self.tx() as db:
             rows = db.execute("""SELECT k FROM records WHERE kind='refresh' AND expiry>? AND json_extract(data,'$.resource')=?""",
                               (time.time(), self.resource)).fetchall()
-        result = {}
+        result = dict(self.extra_connections)
         for (key,) in rows:
             cid = self.connection_id(key)
             result[cid] = "Gemini · " + cid[-8:]

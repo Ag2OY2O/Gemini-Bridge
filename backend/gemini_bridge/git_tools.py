@@ -109,6 +109,7 @@ def _run_git_sync(
 ) -> dict:
     command = [git_bin, "-C", str(repo_dir), *cmd_args]
     try:
+        extra = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {}
         proc = subprocess.run(
             command,
             cwd=str(repo_dir),
@@ -118,6 +119,7 @@ def _run_git_sync(
             errors="replace",
             timeout=timeout_seconds,
             env=_build_git_env(),
+            **extra,
         )
         return {
             "repo_path": str(repo_dir),
