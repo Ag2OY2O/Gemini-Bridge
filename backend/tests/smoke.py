@@ -17,6 +17,7 @@ import tempfile
 import time
 from urllib.parse import parse_qs, urlsplit
 
+from owner_stop_checks import TASK_SCRIPT, verify_owner_stop
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
@@ -46,6 +47,7 @@ def authenticate(http, base, cli):
     assert approval.status_code in (302, 303), approval.text
     page = approval.headers["location"]
     code = page.rsplit("/", 1)[1]
+    assert code.isascii() and code.isalnum() and len(code) == 48
     assert f"<code>{code}</code>" in http.get(page).text
     cli("approve", code)
     callback = http.get(page, params={"continue": "1"})
@@ -110,7 +112,7 @@ async def smoke(folder, mode, record):
     private = project / "escape.txt"
     private.symlink_to(outside)
     task_file = folder / "tasks.json"
-    task_file.write_text(json.dumps({"check": {"argv": [sys.executable, "-c", "print('check')"]}}))
+    task_file.write_text(json.dumps({"check": {"argv": [sys.executable, "-c", TASK_SCRIPT]}}))
     subprocess.run(["git", "init", "-q", project], check=True)
     subprocess.run(["git", "-C", project, "add", "sample.txt"], check=True)
     subprocess.run(["git", "-C", project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
@@ -184,6 +186,15 @@ async def smoke(folder, mode, record):
             assert http.post(base + "/policy.save", json={}).status_code == 404
             assert http.post(base + "/approvals.decide", json={}).status_code == 404
             assert http.post(base + "/mcp", json={}, headers={"Accept": "application/json"}).status_code == 401
+            # Exercise a pending pre-upgrade code through the ordinary CLI, without "--".
+            from gemini_bridge.owner_auth import OwnerAuth, digest
+            owner = OwnerAuth(state / "owner.sqlite3", base, "fixture")
+            old_code = "-" + "x" * 31
+            with owner.tx() as db:
+                owner.put(db, "pending", digest(old_code), "fixture", 60, json.dumps(["fixture", {}, False]))
+            cli("approve", old_code)
+            with owner.tx() as db:
+                assert json.loads(owner.get(db, "pending", digest(old_code))[0])[2] is True
             tokens = [authenticate(http, base, cli) for _ in range(2)]
             for _ in range(120):
                 dash = native("dashboard.get")
@@ -191,7 +202,6 @@ async def smoke(folder, mode, record):
                     break
                 await asyncio.sleep(0.05)
             assert len(dash["connections"]) == 2
-            from gemini_bridge.owner_auth import OwnerAuth
             auth = OwnerAuth(state / "owner.sqlite3", base, "fixture")
             identity = (await auth.load_access_token(tokens[0])).subject
 
@@ -215,7 +225,12 @@ async def smoke(folder, mode, record):
                     return session
 
                 alice, bob = await client(tokens[0]), await client(tokens[1])
-                tools = {item.name for item in (await alice.list_tools()).tools}
+                catalog = {item.name: item for item in (await alice.list_tools()).tools}
+                for name in ("read_file", "list_directory", "search_files", "file_access_scope", "git_read"):
+                    hints = catalog[name].annotations
+                    assert hints.readOnlyHint is True and hints.destructiveHint is False, name
+                assert catalog["write_file"].annotations.destructiveHint is True
+                tools = set(catalog)
                 assert ("run_godot" in tools) == (mode == "godot")
                 assert {"read_file", "apply_patch", "search_files", "delete_file", "git_exec", "run_task"} <= tools
                 assert "shutdown_pc" not in tools
@@ -241,7 +256,9 @@ async def smoke(folder, mode, record):
                 assert (await call("read_file", path="sample.txt"))["content"] == "original\n"
                 assert (await call("file_access_scope"))["project"] == "demo"
                 assert (await call("search_files", query="original", mode="text"))["matches"]
-                assert (await call("git_read", repo_path=str(project), action="status"))["exit_code"] == 0
+                for repo_path in (".", str(project)):
+                    result = await call("git_read", repo_path=repo_path, action="status")
+                    assert result["exit_code"] == 0 and Path(result["repo_path"]) == project
                 await call("read_file", path=str(private), deny=True)
                 await call("read_file", path="sample.txt", via=bob, deny=True)
                 await call("delete_file", path="sample.txt", mode="trash", deny=True)
@@ -298,6 +315,8 @@ async def smoke(folder, mode, record):
             revision = native("dashboard.get")["policies"][0]["revision"]
             native("policy.save", projectId="demo", policy=dict(policy, command="allow"), revision=revision)
             await verify_command_cancellation(base, project, tokens, native)
+            row = native("dashboard.get")["policies"][0]
+            await verify_owner_stop(base, project, tokens[0], native, row, "check")
             if mode == "godot":
                 proc.terminate()
                 proc.wait(timeout=10)

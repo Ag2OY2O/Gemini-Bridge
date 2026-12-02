@@ -13,7 +13,8 @@ from typing import Annotated
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-from .files import LEAF_FLAGS, commit_temp_file, prepare_write_target
+from .platform_files import open_read, set_file_mode, pin_parents
+from .files import commit_temp_file, prepare_write_target
 
 
 MAX_FILE = 8 * 1024 * 1024
@@ -22,7 +23,7 @@ _writers = threading.Lock()
 
 
 def read_text(path):
-    fd = os.open(path, os.O_RDONLY | LEAF_FLAGS)
+    fd = open_read(path)
     with os.fdopen(fd, "rb") as stream:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise ValueError("Only regular UTF-8 text files are supported.")
@@ -107,7 +108,7 @@ def unified(before, after, name):
 
 
 def patch_at(path, name, expected, edits, dry_run):
-    with _writers:
+    with _writers, pin_parents(path):
         sha, before = read_text(path)
         if sha != expected:
             raise ValueError(f"Stale sha256. Current sha256={sha}; re-read before editing.")
@@ -123,7 +124,7 @@ def patch_at(path, name, expected, edits, dry_run):
             try:
                 with os.fdopen(fd, "wb") as f:
                     f.write(data)
-                    os.fchmod(f.fileno(), mode)
+                    set_file_mode(f.fileno(), mode)
                 if read_text(path)[0] != sha:
                     raise ValueError("File changed while staging this edit; nothing was written.")
                 commit_temp_file(tmp, path, exists=True, overwrite=True)
@@ -147,7 +148,7 @@ def _read_batch(projects, files, project, worktree):
 
 
 def add_edit_tools(mcp, projects):
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False))
     def read_lines(path: str, start_line: Annotated[int, Field(ge=1)] = 1,
                    max_lines: Annotated[int, Field(ge=1, le=400)] = 100,
                    project: str | None = None, worktree: str | None = None) -> dict:
@@ -155,7 +156,7 @@ def add_edit_tools(mcp, projects):
         _, _, checkout = projects.select(project, worktree)
         return lines_at(projects.path(checkout, path), start_line, max_lines)
 
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False))
     async def read_project_files(
         files: Annotated[list[FilePage], Field(min_length=1, max_length=12)],
         project: str | None = None, worktree: str | None = None,

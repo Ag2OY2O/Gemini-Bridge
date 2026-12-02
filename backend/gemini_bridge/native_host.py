@@ -82,6 +82,7 @@ def dispatch(request):
         "approvals.list": set(),
         "approvals.decide": {"id", "decision"},
         "activity.list": {"cursor"},
+        "calls.stop": {"id"},
     }
     op = request.get("op")
     if not isinstance(op, str) or op not in fields:
@@ -106,6 +107,8 @@ def dispatch(request):
                 {item["permissionKey"] for item in catalog.get("plugins", [])},
                 commands=bool(catalog.get("capabilities", {}).get("command")),
             )
+        elif op == "calls.stop":
+            data = store.stop_call(instance, request["id"])
         elif op == "approvals.list":
             data = store.approvals(request.get("cursor"))
         elif op == "approvals.decide":
@@ -153,6 +156,11 @@ def serve_frames(source, out):
 
 
 def main():
+    if sys.platform == "win32":
+        import msvcrt
+        import os
+        for stream in (sys.stdin, sys.stdout):
+            msvcrt.setmode(stream.fileno(), os.O_BINARY)
     serve_frames(sys.stdin.buffer, sys.stdout.buffer)
 
 

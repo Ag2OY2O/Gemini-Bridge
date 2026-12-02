@@ -270,6 +270,24 @@ const TRI_SHORT = { allow: "允许", ask: "询问", deny: "禁止" };
 const RISK_PROMPT_LOCAL = "开启后 Gemini 可以完全自由地控制你的电脑 / 执行命令，不再询问。";
 const RISK_CHECK_TEXT = "我已知悉并清楚可能造成危害";
 
+export function isWindowsPlatform(nav = globalThis.navigator) {
+  const plat = String(nav?.userAgentData?.platform || nav?.platform || nav?.userAgent || "");
+  return /\bwin(?:dows|32|64)?\b/i.test(plat);
+}
+
+export function formatInstallCommand({ isWindows = isWindowsPlatform(), extId = "" } = {}) {
+  if (isWindows) {
+    return extId
+      ? `pwsh -ExecutionPolicy Bypass -File scripts\\install.ps1 -ChromeId ${extId}`
+      : "pwsh -ExecutionPolicy Bypass -File scripts\\install.ps1";
+  }
+  return extId ? `bash scripts/install.sh --chrome-id ${extId}` : "bash scripts/install.sh";
+}
+
+export function sampleProjectPath(isWindows = isWindowsPlatform()) {
+  return isWindows ? "D:\\path\\to\\project" : "/path/to/project";
+}
+
 export function formatTime(iso) {
   if (!iso) return "时间未知";
   const ts = Date.parse(iso);
@@ -340,9 +358,9 @@ export function renderSetupGuide(state, handlers) {
     globalThis.chrome?.runtime?.id && !globalThis.browser?.runtime?.id
       ? globalThis.chrome.runtime.id
       : "";
-  const hostCmd = extId
-    ? `bash scripts/install.sh --chrome-id ${extId}`
-    : "bash scripts/install.sh";
+  const win = isWindowsPlatform();
+  const hostCmd = formatInstallCommand({ isWindows: win, extId });
+  const sampleProj = sampleProjectPath(win);
 
   let title;
   let desc;
@@ -396,7 +414,7 @@ export function renderSetupGuide(state, handlers) {
     desc = "扩展仅负责页内权限管控与审批；请先在终端完成一次本机助手安装。";
     steps = [
       { num: "1", title: "安装本机服务并注册当前浏览器", cmd: hostCmd },
-      { num: "2", title: "登记允许 Gemini 访问的项目目录", cmd: "gemini-bridge add /path/to/project" },
+      { num: "2", title: "登记允许 Gemini 访问的项目目录", cmd: `gemini-bridge add ${sampleProj}` },
       { num: "3", title: "同时启动本机服务与免费 HTTPS 隧道", cmd: "gemini-bridge tunnel" },
     ];
   }
@@ -795,7 +813,7 @@ export function renderPermissionsPanel(container, state, handlers) {
     container.append(
       renderEmpty(
         dash.registry === "ready" ? "还没有可配置的项目" : "本机项目清单暂不可用",
-        "运行 `gemini-bridge add /path/to/project` 添加至少一个项目后，这里会按项目分别配置权限。"
+        `运行 \`gemini-bridge add ${sampleProjectPath()}\` 添加至少一个项目后，这里会按项目分别配置权限。`
       )
     );
     return;
@@ -1244,7 +1262,7 @@ export function renderOverviewPanel(container, state, handlers) {
     container.append(
       renderEmpty(
         dash.registry === "ready" ? "还没有登记项目" : "本机项目清单暂不可用",
-        "运行 `gemini-bridge add /path/to/project` 后，这里会列出项目目录与预设任务。"
+        `运行 \`gemini-bridge add ${sampleProjectPath()}\` 后，这里会列出项目目录与预设任务。`
       )
     );
     return;

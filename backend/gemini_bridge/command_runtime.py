@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import subprocess
 import sys
 import time
 from typing import Annotated
@@ -61,12 +62,13 @@ class Job:
     stderr: bytearray = field(default_factory=bytearray)
     done: asyncio.Event = field(default_factory=asyncio.Event)
     finished: float | None = None
-    stopped: bool = False
+    stop_reason: str | None = None
+    windows_job: object | None = None
 
     def result(self, tail_bytes=8000):
         state = "running"
         if self.done.is_set():
-            state = "cancelled" if self.stopped else ("succeeded" if self.proc.returncode == 0 else "failed")
+            state = self.stop_reason or ("succeeded" if self.proc.returncode == 0 else "failed")
         out = self.stdout[-tail_bytes:].decode("utf-8", "replace")
         err = self.stderr[-tail_bytes:].decode("utf-8", "replace")
         return CommandResult(
@@ -88,7 +90,7 @@ class CommandJobs:
             raise PermissionError("Unknown command job for this connection.")
         return job
 
-    async def run(self, command, cwd, cid, project, timeout, background):
+    async def run(self, command, cwd, cid, project, timeout, background, bind_job=None):
         active = self.starting + sum(not job.done.is_set() for job in self.jobs.values())
         if active >= MAX_ACTIVE:
             raise ValueError("Too many commands are running. Stop a job and retry.")
@@ -100,16 +102,35 @@ class CommandJobs:
                 env = {key: os.environ[key] for key in (
                     "HOME", "PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR",
                 ) if key in os.environ}
+                argv = ["/bin/sh", "-c", command]
+                options = {"start_new_session": True}
+                handle = None
+                if os.name == "nt":
+                    from . import windows_jobs
+                    handle, argv = windows_jobs.powershell_job(command)
+                    options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+                    env = windows_jobs.environment()
                 # Register the spawned process even if cancellation arrives during startup.
                 with anyio.CancelScope(shield=True):
-                    proc = await asyncio.create_subprocess_exec(
-                        "/bin/sh", "-c", command, cwd=cwd, env=env, start_new_session=True,
-                        stdin=asyncio.subprocess.DEVNULL,
-                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                    )
-                    job = Job(uuid.uuid4().hex, cid, project, cwd, proc)
+                    try:
+                        proc = await asyncio.create_subprocess_exec(
+                            *argv, cwd=cwd, env=env, **options,
+                            stdin=asyncio.subprocess.DEVNULL,
+                            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                        )
+                    except BaseException:
+                        if handle is not None:
+                            handle.close()
+                        raise
+                    job = Job(uuid.uuid4().hex, cid, project, cwd, proc, windows_job=handle)
                     self.jobs[job.id] = job
                     asyncio.create_task(self.watch(job))
+                    if bind_job:
+                        try:
+                            bind_job(lambda: self.stop(job, "interrupted"), lambda: job.result(1).state)
+                        except Exception:
+                            await self.stop(job)
+                            raise
             finally:
                 self.starting -= 1
             if not background:
@@ -133,6 +154,12 @@ class CommandJobs:
         try:
             while job.proc.returncode is None:
                 await asyncio.sleep(.05)
+            if job.windows_job is not None:
+                job.windows_job.terminate()
+                while job.windows_job.active_processes():
+                    await asyncio.sleep(.03)
+                await drains
+                return
             await signal_tree(job.proc.pid, signal.SIGTERM)
             try:
                 await asyncio.wait_for(asyncio.shield(drains), .5)
@@ -144,16 +171,39 @@ class CommandJobs:
                     pass
             else:
                 await signal_tree(job.proc.pid, signal.SIGKILL)
+        except asyncio.CancelledError:
+            if job.windows_job is not None:
+                job.stop_reason = "failed"
+            raise
+        except Exception as exc:
+            if job.windows_job is None:
+                raise
+            job.stop_reason = "failed"
+            job.stderr.extend(str(exc).encode("utf-8", "replace"))
         finally:
+            if job.windows_job is not None:
+                job.windows_job.close()
             job.finished = time.monotonic()
             job.done.set()
             finished = [key for key, value in self.jobs.items() if value.done.is_set()]
             for key in finished[:-MAX_HISTORY]:
                 self.jobs.pop(key, None)
 
-    async def stop(self, job):
+    async def stop(self, job, reason="cancelled"):
         if not job.done.is_set():
-            job.stopped = True
+            if job.proc.returncode is None and job.stop_reason is None:
+                job.stop_reason = reason
+            if job.windows_job is not None:
+                if job.proc.returncode is None:
+                    job.windows_job.terminate()
+                    # The launched process may still be starting the shell.
+                    if job.proc.returncode is None:
+                        try:
+                            job.proc.kill()
+                        except ProcessLookupError:
+                            pass
+                await asyncio.wait_for(job.done.wait(), 5)
+                return job.result()
             await signal_tree(job.proc.pid, signal.SIGTERM)
             try:
                 await asyncio.wait_for(job.done.wait(), 1)
@@ -193,9 +243,10 @@ def register_commands(ctx):
                           worktree: str | None = None) -> CommandResult:
         """Run an owner-approved local shell command. The working directory is project-scoped; commands use the local OS account. Use regular file and Git tools for those operations. Supply background=true for a local dev server. If it outlives the foreground wait, use command_status or stop_command with job_id."""
         cid, scope, _ = ctx.current_call()
-        return await jobs.run(command, Path(scope.targets[0]), cid, scope.project, timeout_seconds, background)
+        return await jobs.run(command, Path(scope.targets[0]), cid, scope.project, timeout_seconds, background,
+                              bind_job=getattr(ctx.mcp.permissions, "bind_job", None))
 
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False))
     async def command_status(job_id: str, tail_bytes: Annotated[int, Field(ge=1, le=LOG_LIMIT)] = 8000) -> CommandResult:
         """Read the last stdout and stderr, status and exit code of your command."""
         cid, _, _ = ctx.current_call()

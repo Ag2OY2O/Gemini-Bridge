@@ -16,7 +16,7 @@ from starlette.responses import HTMLResponse, RedirectResponse
 
 
 SCOPE = "mcp"
-TICKET = re.compile(r"[A-Za-z0-9_-]{32}")
+TICKET = re.compile(r"(?:[A-Za-z0-9_-]{32}|[0-9a-f]{48})")
 TRANSFER_TICKET = re.compile(r"[A-Za-z0-9_-]{32,128}")
 PROTECTED_CALLBACKS = {
     "oauth-redirect.googleusercontent.com",
@@ -89,7 +89,7 @@ class OwnerAuth:
             raise AuthorizeError("invalid_request", "Invalid OAuth callback or MCP resource.")
         if params.scopes and set(params.scopes) != {SCOPE}:
             raise AuthorizeError("invalid_scope")
-        ticket = secrets.token_urlsafe(24)
+        ticket = secrets.token_hex(24)
         with self.tx() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("DELETE FROM records WHERE expiry<=?", (int(time.time()),))

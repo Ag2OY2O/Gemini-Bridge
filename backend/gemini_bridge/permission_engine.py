@@ -18,6 +18,7 @@ from .permission_scope import Resolver, Scope, file_stamp, preview
 
 active_call = contextvars.ContextVar("bridge_authorized_call")
 logger = logging.getLogger(__name__)
+executing_job = contextvars.ContextVar("bridge_executing_job", default=None)
 
 
 class ProtectedMCP(FastMCP):
@@ -58,11 +59,13 @@ class Permissions:
         self.resolver = Resolver(projects, self.store, plugins.tools)
         auth.ticket_binding = self.ticket_binding
         mcp.permissions = self
+        self.local_jobs = {}
+        self.background_jobs = set()
         self.links = None
         self.sync_links()
         self.store.register_catalog(self.instance, dict(projects.config, plugins=plugins.metadata, capabilities=plugins.capabilities), self.links)
 
-        @mcp.tool()
+        @mcp.tool(annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False))
         def approval_status(id: str) -> dict:
             """Query your one-time request by ID. A succeeded request includes its result."""
             raise RuntimeError("Requires an authenticated connection.")
@@ -222,14 +225,36 @@ class Permissions:
             log = data.get("result") if isinstance(data.get("result"), str) else None
         return status, log[-1600:] if isinstance(log, str) else None
 
-    async def execute(self, cid, name, args, scope, revision, signature=()):
+    def bind_job(self, stop, state):
+        call_id, approval_id, cid = executing_job.get()
+        self.store.bind_local_job(self.instance, call_id, approval_id, cid)
+        self.local_jobs[call_id] = (stop, state)
+
+    async def monitor_jobs(self):
+        while True:
+            if self.local_jobs:
+                try:
+                    requested = self.store.requested_stops(self.instance)
+                    for call_id, (stop, state) in list(self.local_jobs.items()):
+                        if call_id in requested and state() == "running":
+                            await stop()
+                        status = state()
+                        if status != "running" and call_id in self.background_jobs:
+                            self.background_jobs.remove(call_id)
+                            self.store.finish_tool_call(self.instance, call_id, status, background=True)
+                            self.local_jobs.pop(call_id)
+                except Exception:
+                    logger.exception("Could not update local job state")
+            await asyncio.sleep(.12)
+
+    async def execute(self, cid, name, args, scope, revision, signature=(), approval_id=None):
         token = path_bindings.set({})
         try:
-            return await self._execute_bound(cid, name, args, scope, revision, signature)
+            return await self._execute_bound(cid, name, args, scope, revision, signature, approval_id)
         finally:
             path_bindings.reset(token)
 
-    async def _execute_bound(self, cid, name, args, scope, revision, signature):
+    async def _execute_bound(self, cid, name, args, scope, revision, signature, approval_id):
         tool = self.mcp._tool_manager.get_tool(name)
         current = self.resolver.resolve(cid, name, args)
         if current != scope:
@@ -240,16 +265,25 @@ class Permissions:
                 raise PermissionError("Project permissions changed.")
             call_id = self.store.start_tool_call(db, self.instance, scope.project, name)
 
+        token = executing_job.set((call_id, approval_id, cid))
         status = "failed"
         try:
             result = await self._invoke_tool(tool, cid, name, args, scope, revision, signature)
             status, _ = self.describe(result)
+            if call_id in self.local_jobs:
+                status = self.local_jobs[call_id][1]()
             return result
         except asyncio.CancelledError:
             status = "interrupted"
             raise
         finally:
-            self.store.finish_tool_call(self.instance, call_id, status)
+            executing_job.reset(token)
+            # A background job outlives the MCP response. Keep the same ID until exit.
+            if status == "running" and call_id in self.local_jobs:
+                self.background_jobs.add(call_id)
+            else:
+                self.local_jobs.pop(call_id, None)
+                self.store.finish_tool_call(self.instance, call_id, status)
 
     async def _invoke_tool(self, tool, cid, name, args, scope, revision, signature):
         stamps = {path: stamp for path, stamp, *_ in signature}
@@ -353,7 +387,7 @@ class Permissions:
                     return
                 db.execute("UPDATE approvals SET status='running' WHERE id=?", (aid,))
             self.identity(cid)
-            result = await self.execute(cid, name, args, scope, rev, signature)
+            result = await self.execute(cid, name, args, scope, rev, signature, aid)
         except Exception as exc:
             with self.store.tx() as db:
                 state = db.execute("SELECT status FROM approvals WHERE id=?", (aid,)).fetchone()[0]
@@ -364,7 +398,7 @@ class Permissions:
             return
         state, log = self.describe(result)
         with self.store.tx() as db:
-            status = "failed" if state == "failed" else "succeeded"
+            status = state if state in ("failed", "interrupted") else "succeeded"
             self.store.finish(
                 db, row, status, scope.summary() + " · " + state, result.model_dump_json(), log
             )
@@ -410,10 +444,14 @@ class Permissions:
         @contextlib.asynccontextmanager
         async def lifespan(app):
             async with original(app) as state:
+                monitor = asyncio.create_task(self.monitor_jobs())
                 worker = asyncio.create_task(self.worker())
                 try:
                     yield state
                 finally:
+                    monitor.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await monitor
                     worker.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
                         await worker

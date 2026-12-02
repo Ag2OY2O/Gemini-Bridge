@@ -5,7 +5,17 @@
 //    开启「完全放开」或「自动跳过网页自带确认卡」均弹出统一的勾选确认框，打钩后才可点确认。
 
 import { scanGeminiConsentCards } from "./consent_detector.js";
-import { describePolicySummary, el, formatAction, formatRemaining, formatTime, isHighRiskItem } from "./renderers.js";
+import {
+  describePolicySummary,
+  el,
+  formatAction,
+  formatInstallCommand,
+  formatRemaining,
+  formatTime,
+  isHighRiskItem,
+  isWindowsPlatform,
+  sampleProjectPath,
+} from "./renderers.js";
 
 const TRI_OPTIONS = [
   { value: "allow", label: "允许" },
@@ -1586,12 +1596,44 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   background: var(--danger);
 }
 
-/* 顶部灵动岛形态（首页停泊） */
+.gb-stop-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--danger) 36%, transparent);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 11px;
+  font-weight: 580;
+  white-space: nowrap;
+  flex: none;
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+  animation: gb-enter 160ms cubic-bezier(0.2, 0.85, 0.25, 1);
+}
+.gb-stop-pill:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 24%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 54%, transparent);
+}
+.gb-stop-pill:active:not(:disabled) { transform: scale(0.96); }
+.gb-stop-pill:disabled { opacity: 0.6; cursor: default; }
+.gb-stop-sq {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 1.5px;
+  background: currentColor;
+  flex: none;
+}
+
+/* 顶部灵动岛形态（首页停泊）：同节点单结构，紧凑态与展开态通过外框宽 + 内部抽屉区双向对称过渡 */
 .gb-bar[data-island="true"] {
+  justify-content: flex-start;
   background: #090a0e;
   border-color: rgba(255, 255, 255, 0.13);
-  padding: 5px 8px 5px 14px;
-  gap: 10px;
+  padding: 5px 10px 5px 14px;
+  gap: 0;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.08),
     0 14px 36px -10px rgba(0, 0, 0, 0.82),
@@ -1605,6 +1647,77 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
     inset 0 1px 0 rgba(255, 255, 255, 0.95),
     0 12px 30px -10px rgba(15, 23, 42, 0.2),
     0 0 18px -10px rgba(51, 103, 232, 0.2);
+}
+
+.gb-bar[data-island="true"] .gb-brand-pill {
+  gap: 7px;
+  margin-right: 0;
+  font-size: 12px;
+  line-height: 20px;
+  flex: none;
+}
+.gb-bar[data-island="true"] .gb-brand-pill img,
+.gb-bar[data-island="true"] .gb-brand-pill svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+/* 顶部灵动岛右侧抽屉区：展开时向外滑出显露，收回时留在 DOM 内向内滑回并淡出，绝不瞬间消失 */
+.gb-bar[data-island="true"] .gb-island-extra {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  white-space: nowrap;
+  padding-left: 7px;
+  opacity: 1;
+  transform: translateX(0);
+  visibility: visible;
+  transition:
+    opacity 220ms ease 45ms,
+    transform 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0ms linear 0ms;
+}
+
+/* 顶部灵动岛默认收拢态：左右严格对称（左 14px + 图标与名称 + 右 14px），悬停/点击/有活动时双向抽屉展开/收回 */
+.gb-bar[data-island="true"][data-island-compact="true"] {
+  padding: 5px 14px;
+  cursor: pointer;
+}
+.gb-bar[data-island="true"][data-island-compact="true"]:hover {
+  background: #101219;
+  border-color: rgba(255, 255, 255, 0.2);
+}
+.gb-root[data-theme="light"] .gb-bar[data-island="true"][data-island-compact="true"]:hover {
+  background: #f8fafd;
+  border-color: rgba(15, 23, 42, 0.2);
+}
+.gb-bar[data-island="true"][data-island-compact="true"] .gb-island-extra {
+  opacity: 0;
+  transform: translateX(-10px);
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 210ms ease 25ms,
+    transform 300ms cubic-bezier(0.32, 0.94, 0.54, 1),
+    visibility 0ms linear 250ms;
+}
+.gb-bar[data-island="true"] .gb-bar-btn-text-cap {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 返程飞回顶部灵动岛前半程：平滑淡出右侧扩展抽屉，随后自然切回居中紧凑小药丸 */
+.gb-bar[data-shuttle-returning="true"] .gb-island-extra,
+.gb-bar[data-shuttle-returning="true"] .gb-bar-right,
+.gb-bar[data-shuttle-returning="true"] .gb-island-sep,
+.gb-bar[data-shuttle-returning="true"] .gb-dot {
+  opacity: 0;
+  transform: translateX(-8px);
+  transition: opacity 150ms ease, transform 200ms ease;
+  pointer-events: none;
 }
 
 .gb-bar-left, .gb-bar-right {
@@ -2099,11 +2212,67 @@ function computeSafeZIndex(doc) {
   return 992;
 }
 
+const DOCK_HANDOFF_KEY = "gemini_bridge_dock_handoff_v1";
+
+function saveDockHandoff(rect, isHome) {
+  if (!rect || !Number.isFinite(rect.top) || !Number.isFinite(rect.width) || rect.width < 110) return;
+  try {
+    sessionStorage.setItem(
+      DOCK_HANDOFF_KEY,
+      JSON.stringify({
+        left: Math.round(rect.left),
+        top: Math.round(rect.top),
+        width: Math.round(rect.width),
+        isHome: Boolean(isHome),
+        ts: Date.now(),
+      })
+    );
+  } catch {}
+}
+
+function consumeDockHandoff(currentIsHome) {
+  try {
+    const raw = sessionStorage.getItem(DOCK_HANDOFF_KEY);
+    if (!raw) return null;
+    sessionStorage.removeItem(DOCK_HANDOFF_KEY);
+    const saved = JSON.parse(raw);
+    if (!saved || typeof saved !== "object") return null;
+    if (Date.now() - Number(saved.ts || 0) > 2500) return null;
+    if (Boolean(saved.isHome) === Boolean(currentIsHome)) return null;
+    if (!Number.isFinite(saved.left) || !Number.isFinite(saved.top) || !Number.isFinite(saved.width)) return null;
+    if (saved.width < 110) return null;
+    return { left: saved.left, top: saved.top, width: saved.width, isHome: Boolean(saved.isHome) };
+  } catch {
+    return null;
+  }
+}
+
+function isHomeUrlPath(pathname = location.pathname || "/") {
+  return /^\/(?:u\/\d+\/)?(?:app\/?)?$/.test(pathname);
+}
+
+function hasVisibleChatTurn(doc) {
+  const turns = doc.querySelectorAll("user-query, model-response");
+  if (!turns || turns.length === 0) return false;
+  for (const node of turns) {
+    if (!node.isConnected) continue;
+    const cs = typeof getComputedStyle === "function" ? getComputedStyle(node) : null;
+    if (cs && (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0")) continue;
+    if (typeof node.getBoundingClientRect === "function") {
+      const r = node.getBoundingClientRect();
+      if (r && (r.width > 0 || r.height > 0)) return true;
+      if (!cs) return true;
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
 function isHomePage(doc, modes) {
-  const path = location.pathname || "/";
-  if (!/^\/(?:u\/\d+\/)?(?:app\/?)?$/.test(path)) return false;
+  if (!isHomeUrlPath(location.pathname || "/")) return false;
   if (modes) return true;
-  return !doc.querySelector("user-query, model-response");
+  return !hasVisibleChatTurn(doc);
 }
 
 function estimateMainCenterX(doc, vw) {
@@ -2182,12 +2351,14 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     lastAnimatedWebFp: null,
     diffExpandedIds: new Set(),
     decidingIds: new Set(),
+    stoppingCallIds: new Set(),
     allowChoiceById: new Map(), // approvalId -> selected decision (e.g. "allow_similar" | "allow_all")
     allowMenuItemId: null, // 当前展开分裂放行菜单的审批 id
 
     drawerTab: null, // null | "settings" | "records"
     moreSettingsOpen: false, // 每次打开设置卡片强制回到 false（默认只显示摘要）
     projectMenuOpen: false,
+    islandExpanded: false, // 首页顶部灵动岛默认收拢，悬停/点击时展开
 
     // 风险勾选确认框状态：{ kind: "auto_all" | "skip_web", checked: boolean } | null
     riskConfirm: null,
@@ -2292,7 +2463,62 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   let countdownTimer = null;
   let recentCallTimer = null;
   let glowFadeTimer = null;
+  let islandHoverTimer = null;
+  let islandHovered = false;
   let destroyed = false;
+
+  function applyIslandCompactInPlace(compact) {
+    const curBar = bottomRoot.querySelector(".gb-bar");
+    const extraEl = curBar?.querySelector(".gb-island-extra");
+    if (!curBar || !extraEl || curBar.getAttribute("data-island") !== "true") return false;
+    curBar.setAttribute("data-island-compact", String(compact));
+    curBar.setAttribute("aria-expanded", String(!compact));
+    curBar.setAttribute("aria-label", compact ? "展开 Gemini Bridge 控制台" : "Gemini Bridge 控制台");
+    if (compact) {
+      curBar.setAttribute("role", "button");
+      curBar.setAttribute("tabindex", "0");
+    } else {
+      curBar.removeAttribute("role");
+      curBar.removeAttribute("tabindex");
+    }
+    extraEl.setAttribute("aria-hidden", String(compact));
+    return true;
+  }
+
+  function setIslandExpanded(nextExpanded) {
+    const val = Boolean(nextExpanded);
+    if (state.islandExpanded === val) return;
+    state.islandExpanded = val;
+    const islandMode = !cachedFound?.explicit && lastIsHomeMode;
+    if (islandMode && !shuttleState.active && !hasUrgentIslandActivityNow()) {
+      if (applyIslandCompactInPlace(!val)) {
+        syncAnchors(false);
+        return;
+      }
+    }
+    renderBottom();
+  }
+
+  const onIslandMouseEnter = () => {
+    islandHovered = true;
+    if (destroyed || !lastIsHomeMode || cachedFound?.explicit || shuttleState.active) return;
+    clearTimeout(islandHoverTimer);
+    islandHoverTimer = setTimeout(() => {
+      if (destroyed || !lastIsHomeMode || state.islandExpanded) return;
+      setIslandExpanded(true);
+    }, 80);
+  };
+  const onIslandMouseLeave = () => {
+    islandHovered = false;
+    clearTimeout(islandHoverTimer);
+    if (destroyed || !state.islandExpanded) return;
+    islandHoverTimer = setTimeout(() => {
+      if (destroyed || islandHovered || !state.islandExpanded) return;
+      setIslandExpanded(false);
+    }, 340);
+  };
+  bottomRoot.addEventListener("mouseenter", onIslandMouseEnter);
+  bottomRoot.addEventListener("mouseleave", onIslandMouseLeave);
 
   function showToast(text, tone = "info") {
     state.toast = { text, tone };
@@ -2323,21 +2549,37 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     scanWebConsent();
   }
 
+  function closeDrawerWithSmoothIsland() {
+    state.drawerTab = null;
+    state.moreSettingsOpen = false;
+    state.projectMenuOpen = false;
+    state.riskConfirm = null;
+    const shouldSmoothCollapse = Boolean(
+      lastIsHomeMode && !islandHovered && !state.islandExpanded && !cachedFound?.explicit && !shuttleState.active
+    );
+    if (shouldSmoothCollapse) {
+      state.islandExpanded = true;
+      renderAll();
+      requestAnimationFrame(() => {
+        if (!destroyed && !islandHovered && !state.drawerTab) setIslandExpanded(false);
+      });
+      return;
+    }
+    renderAll();
+  }
+
   function openOrToggleDrawer(tab) {
     if (state.drawerTab === tab) {
-      state.drawerTab = null;
-      state.moreSettingsOpen = false;
-      state.projectMenuOpen = false;
-      state.riskConfirm = null;
-    } else {
-      state.drawerTab = tab;
-      // 每次打开设置卡片一律默认显示摘要！
-      state.moreSettingsOpen = false;
-      state.projectMenuOpen = false;
-      state.riskConfirm = null;
-      if (tab === "records") {
-        refreshAll(false, true);
-      }
+      closeDrawerWithSmoothIsland();
+      return;
+    }
+    state.drawerTab = tab;
+    // 每次打开设置卡片一律默认显示摘要！
+    state.moreSettingsOpen = false;
+    state.projectMenuOpen = false;
+    state.riskConfirm = null;
+    if (tab === "records") {
+      refreshAll(false, true);
     }
     renderAll();
   }
@@ -2360,28 +2602,33 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     cx: 0,
     y: 0,
     w: 0,
+    startY: 0,
     vcx: 0,
     vy: 0,
     vwVel: 0,
     dirY: 1,
     minSafeW: 220,
     passedTarget: false,
+    compactSwitched: false,
     lastTs: 0,
     elapsedMs: 0,
     holdFrames: 0,
   };
-  let bridgeModeBtn = null;
   let hasInitialAnchor = false;
+  let handoffChecked = false;
+  let bottomBaseStyled = false;
+  let lastSavedHandoffSig = "";
   let trackRaf = 0;
   let trackUntil = 0;
+  let routeWatchTimer = null;
 
   // 节点与样式缓存：避免动画期间每帧全页 querySelectorAll 与 getComputedStyle 导致主线程掉帧
   let cachedFound = null;
   let cachedModes = null;
   let cachedHeadingEl = null;
   let cachedBaseZ = 992;
-  let cachedRefStyle = { hNum: 36, fontSize: "13.5px", fontFamily: "inherit" };
   let lastDomScanAt = 0;
+  let lastModesScanAt = 0;
   let lastMetaScanAt = 0;
   let lastSilentSig = "";
 
@@ -2509,144 +2756,93 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     }
   }
 
-  function preferredBridgeDrawerTab() {
-    const dash = state.dashboard;
-    const svcReady = !state.transportError && dash?.service?.state === "ready";
-    const needsPair = svcReady && dash?.enforcement === "active" && (dash?.connections?.length ?? 0) === 0;
-    return !svcReady || needsPair ? "setup" : "settings";
+  // 清理旧版本在首页「对话 / 任务」旁挂载的独立 Bridge 按钮，保持首页原有居中对称排版
+  for (const staleBtn of document.querySelectorAll("[data-gb-bridge-mode-btn]")) {
+    staleBtn.remove();
   }
 
-  function refreshRefButtonStyle(refBtn) {
-    if (!refBtn || !refBtn.isConnected) return;
-    const refCs = getComputedStyle(refBtn);
-    const refH = parseFloat(refCs.height);
-    cachedRefStyle = {
-      hNum: Number.isFinite(refH) && refH >= 28 && refH <= 46 ? Math.round(refH) : 36,
-      fontSize: refCs.fontSize || "13.5px",
-      fontFamily: refCs.fontFamily || "inherit",
-    };
+  function hasUrgentIslandActivityNow() {
+    const mcpSignal = getActiveMcpSignal();
+    const active = activeApprovals();
+    return Boolean(
+      mcpSignal.active ||
+        active.length > 0 ||
+        state.detectedConsentCards.length > 0 ||
+        state.drawerTab
+    );
   }
 
-  function styleBridgeModeBtn(btn, fixedPos = null) {
-    const active = state.drawerTab === "settings" || state.drawerTab === "setup";
-    const isLight = state.theme === "light";
-    const { hNum, fontSize, fontFamily } = cachedRefStyle;
-    const bg = active
-      ? isLight
-        ? "rgba(51, 103, 232, 0.15)"
-        : "rgba(55, 96, 200, 0.28)"
-      : isLight
-        ? "rgba(255, 255, 255, 0.94)"
-        : "rgba(28, 31, 40, 0.94)";
-    const border = active
-      ? isLight
-        ? "rgba(51, 103, 232, 0.42)"
-        : "rgba(110, 160, 255, 0.52)"
-      : isLight
-        ? "rgba(15, 23, 42, 0.12)"
-        : "rgba(255, 255, 255, 0.12)";
-    const color = active
-      ? isLight
-        ? "#1f4ec7"
-        : "#a4c6ff"
-      : isLight
-        ? "#485060"
-        : "#d2d7e2";
-    const posCss = fixedPos
-      ? `position:fixed;left:0;top:0;transform:translate3d(${fixedPos.left}px,${fixedPos.top}px,0);z-index:${fixedPos.z};margin:0;will-change:transform;`
-      : "vertical-align:middle;";
-    const nextCss =
-      `${posCss}display:inline-flex;align-items:center;justify-content:center;gap:5px;height:${hNum}px;padding:0 14px;` +
-      `border-radius:999px;border:1px solid ${border};background:${bg};color:${color};` +
-      `font-size:${fontSize};font-family:${fontFamily};font-weight:500;line-height:1;cursor:pointer;box-sizing:border-box;` +
-      `white-space:nowrap;transition:background-color 0.14s ease,border-color 0.14s ease,color 0.14s ease;`;
-    if (btn.style.cssText !== nextCss) btn.style.cssText = nextCss;
-    const icon = btn.querySelector("svg");
-    const iconColor = active ? "currentColor" : isLight ? "#3367e8" : "#6ea2ff";
-    if (icon && icon.style.color !== iconColor) icon.style.color = iconColor;
-    btn.setAttribute("aria-pressed", String(active));
+  function persistDockState(rect, isHome, force = false) {
+    if (!rect || cachedFound?.explicit) return;
+    const sig = `${Math.round(rect.left)}:${Math.round(rect.top)}:${Math.round(rect.width)}:${isHome ? 1 : 0}`;
+    if (!force && sig === lastSavedHandoffSig) return;
+    lastSavedHandoffSig = sig;
+    saveDockHandoff(rect, isHome);
   }
 
-  function hideBridgeModeButton() {
-    if (bridgeModeBtn && bridgeModeBtn.parentElement === document.body) {
-      if (bridgeModeBtn.style.display !== "none") bridgeModeBtn.style.display = "none";
+  function applyBottomRestStyle({
+    left,
+    top,
+    width,
+    zIndex,
+    opacity = 1,
+    pointerEvents = "auto",
+    withTransition = false,
+  }) {
+    if (!bottomBaseStyled) {
+      bottomHost.style.cssText =
+        "position:fixed;left:0;top:0;margin:0;box-sizing:border-box;transform-origin:50% 50%;will-change:transform,width;";
+      bottomBaseStyled = true;
     }
+    const shrinking = Boolean(lastStableRect && width < lastStableRect.width - 4);
+    const nextTransition = withTransition
+      ? shrinking
+        ? "transform 320ms cubic-bezier(0.22,1,0.36,1), width 320ms cubic-bezier(0.22,1,0.36,1), opacity 180ms ease"
+        : "transform 360ms cubic-bezier(0.32,1.24,0.62,1), width 360ms cubic-bezier(0.32,1.24,0.62,1), opacity 180ms ease"
+      : "none";
+    const nextTransform = `translate3d(${left}px,${top}px,0)`;
+    const nextWidth = `${width}px`;
+    const nextZ = String(zIndex);
+    const nextOpacity = String(opacity);
+    if (bottomHost.style.transition !== nextTransition) bottomHost.style.transition = nextTransition;
+    if (bottomHost.style.transform !== nextTransform) bottomHost.style.transform = nextTransform;
+    if (bottomHost.style.width !== nextWidth) bottomHost.style.width = nextWidth;
+    if (bottomHost.style.zIndex !== nextZ) bottomHost.style.zIndex = nextZ;
+    if (bottomHost.style.opacity !== nextOpacity) bottomHost.style.opacity = nextOpacity;
+    if (bottomHost.style.pointerEvents !== pointerEvents) bottomHost.style.pointerEvents = pointerEvents;
   }
 
-  function ensureBridgeModeButton(modes, floating = false, zIndex = 90) {
-    if (!modes || !modes.container) {
-      hideBridgeModeButton();
-      return;
-    }
-
-    // 真实 Gemini 网页绝不往「对话 / 任务」二格分段滑块内部插节点，避免撑坏原生选中滑块
-    if (floating) {
-      if (!bridgeModeBtn || bridgeModeBtn.parentElement !== document.body) {
-        bridgeModeBtn?.remove();
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.setAttribute("data-gb-bridge-mode-btn", "1");
-        btn.title = "打开 Gemini Bridge 控制台";
-        btn.append(svgIcon("spark", 13), document.createTextNode("Bridge"));
-        btn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          openOrToggleDrawer(preferredBridgeDrawerTab());
-        });
-        document.body.append(btn);
-        bridgeModeBtn = btn;
-      }
-      const refNode = modes.refBtn || modes.container;
-      const refRect = refNode.getBoundingClientRect();
-      if (!isVisibleRect(refRect, 20, 16)) {
-        hideBridgeModeButton();
-        return;
-      }
-      const modesRect = modes.container.getBoundingClientRect();
-      const edgeRight =
-        modesRect.right >= refRect.right && modesRect.right - refRect.right <= 28
-          ? modesRect.right
-          : refRect.right;
-      const { hNum } = cachedRefStyle;
-      const left = Math.round(Math.min(edgeRight + 10, window.innerWidth - 104));
-      const top = Math.round(refRect.top + (refRect.height - hNum) / 2);
-      styleBridgeModeBtn(bridgeModeBtn, { left, top, z: zIndex });
-      return;
-    }
-
-    let btn = modes.container.querySelector("[data-gb-bridge-mode-btn]");
-    if (!btn) {
-      btn = document.createElement("button");
-      btn.type = "button";
-      btn.setAttribute("data-gb-bridge-mode-btn", "1");
-      btn.title = "打开 Gemini Bridge 控制台";
-      btn.append(svgIcon("spark", 13), document.createTextNode("Bridge"));
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        openOrToggleDrawer(preferredBridgeDrawerTab());
-      });
-      if (modes.insertAfter && modes.insertAfter.parentElement === modes.container) {
-        modes.container.insertBefore(btn, modes.insertAfter.nextSibling);
-      } else {
-        modes.container.append(btn);
-      }
-    }
-    bridgeModeBtn = btn;
-    styleBridgeModeBtn(btn, null);
-  }
-
-  function measureIslandWidth(maxWidth) {
+  function measureIslandWidth(maxWidth, forceCompact = false) {
     const bar = bottomRoot.querySelector(".gb-bar");
-    const leftEl = bar?.querySelector(".gb-bar-left");
-    const rightEl = bar?.querySelector(".gb-bar-right");
-    let natural = 344;
-    if (leftEl) {
-      const lw = leftEl.scrollWidth || leftEl.getBoundingClientRect().width;
-      const rw = rightEl ? rightEl.scrollWidth || rightEl.getBoundingClientRect().width : 0;
-      if (lw > 20) {
-        natural = rw > 8 ? Math.ceil(lw + rw + 54) : Math.ceil(lw + 36);
+    const domCompact = bar?.getAttribute("data-island-compact") === "true";
+    const isCompact = forceCompact || domCompact;
+    const brandEl = bar?.querySelector(".gb-brand-pill");
+    const extraEl = bar?.querySelector(".gb-island-extra");
+    let natural = isCompact ? 142 : 344;
+    if (brandEl && extraEl) {
+      // 首页顶部灵动岛统一单结构：严格按品牌宽与右侧抽屉宽精准计算，紧凑态左右 14px+1px 完全对称
+      const bw = brandEl.scrollWidth || brandEl.getBoundingClientRect().width;
+      const ew = extraEl.scrollWidth || extraEl.getBoundingClientRect().width;
+      if (bw > 20) {
+        if (isCompact) {
+          natural = Math.ceil(bw + 30);
+        } else {
+          natural = ew > 4 ? Math.ceil(bw + ew + 28) : Math.ceil(bw + 30);
+        }
+      }
+    } else {
+      const leftEl = bar?.querySelector(".gb-bar-left");
+      const rightEl = bar?.querySelector(".gb-bar-right");
+      if (leftEl) {
+        const lw = leftEl.scrollWidth || leftEl.getBoundingClientRect().width;
+        const rw = rightEl ? rightEl.scrollWidth || rightEl.getBoundingClientRect().width : 0;
+        if (lw > 20) {
+          natural = rw > 8 ? Math.ceil(lw + rw + 48) : Math.ceil(lw + 32);
+        }
       }
     }
-    return Math.round(Math.min(Math.max(natural, Math.min(220, maxWidth)), maxWidth));
+    const minW = isCompact ? Math.min(126, maxWidth) : Math.min(200, maxWidth);
+    return Math.round(Math.min(Math.max(natural, minW), maxWidth));
   }
 
   function cancelShuttle() {
@@ -2694,7 +2890,8 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           centerX = pLeft + maxW / 2;
         }
       }
-      const barWidth = measureIslandWidth(maxW);
+      const wantCompact = !state.islandExpanded && !hasUrgentIslandActivityNow();
+      const barWidth = measureIslandWidth(maxW, wantCompact);
       const barLeft = Math.round(Math.max(12, Math.min(centerX - barWidth / 2, vw - barWidth - 12)));
       return { cx: barLeft + barWidth / 2, top: 14, width: barWidth, pillSettled: true };
     }
@@ -2760,6 +2957,9 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       return;
     }
 
+    clearTimeout(islandHoverTimer);
+    if (targetIsHome) state.islandExpanded = false;
+
     const barEl = bottomRoot.querySelector(".gb-bar");
     if (barEl) {
       // 保留起始形态 1 帧避免闪跳，起飞后切为目标形态随飞行平滑变色
@@ -2771,6 +2971,8 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     shuttleState.cx = fromRect.left + fromRect.width / 2;
     shuttleState.y = fromRect.top;
     shuttleState.w = fromRect.width;
+    shuttleState.startY = fromRect.top;
+    shuttleState.compactSwitched = false;
     if (!wasActive) {
       shuttleState.vcx = 0;
       shuttleState.vy = 0;
@@ -2784,16 +2986,21 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     shuttleState.holdFrames = wasActive ? 0 : 1;
 
     // 切为逐帧实时弹簧控制（关闭 CSS transition 避免打架），飞行全程维持最顶层绝不被任何页面图层遮挡
+    bottomBaseStyled = false;
     const startLeft = Math.round(shuttleState.cx - shuttleState.w / 2);
+    const startTop = Math.round(shuttleState.y);
+    const startWidth = Math.round(shuttleState.w);
     bottomHost.style.cssText =
-      `position:fixed;left:0;top:0;transform:translate3d(${startLeft}px,${Math.round(shuttleState.y)}px,0);` +
-      `width:${Math.round(shuttleState.w)}px;z-index:${SHUTTLE_Z};margin:0;box-sizing:border-box;opacity:1;` +
-      `transform-origin:50% 50%;will-change:transform,width;`;
+      `position:fixed;left:0;top:0;margin:0;box-sizing:border-box;opacity:1;` +
+      `transform-origin:50% 50%;will-change:transform,width;transition:none;z-index:${SHUTTLE_Z};`;
+    bottomHost.style.width = `${startWidth}px`;
+    bottomHost.style.transform = `translate3d(${startLeft}px,${startTop}px,0)`;
 
-    const kPos = 240;
-    const cPos = 20.0;
-    const kW = 220;
-    const cW = 16.5;
+    // 去程保持畅快的展开过冲弹性；返程使用略高阻尼平滑收束，避免宽度收窄撞死限幅截平
+    const kPos = targetIsHome ? 225 : 240;
+    const cPos = targetIsHome ? 21.0 : 20.0;
+    const kW = targetIsHome ? 210 : 220;
+    const cW = targetIsHome ? 24.5 : 16.5;
 
     const step = (ts) => {
       shuttleState.rafId = 0;
@@ -2806,9 +3013,27 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         return;
       }
 
+      const target = resolveLiveTarget(shuttleState.targetIsHome);
       const curBar = bottomRoot.querySelector(".gb-bar");
-      if (curBar && curBar.getAttribute("data-island") !== String(shuttleState.targetIsHome)) {
-        curBar.setAttribute("data-island", String(shuttleState.targetIsHome));
+      if (!shuttleState.targetIsHome) {
+        if (curBar && curBar.getAttribute("data-island") !== "false") {
+          renderBottom(true);
+        }
+      } else {
+        // 返程前半程先切深色灵动岛材质并柔和淡出右侧按钮；飞过中段宽度缩窄时再切为对称紧凑小药丸
+        if (curBar && curBar.getAttribute("data-island") !== "true") {
+          renderBottom(true);
+        } else if (!shuttleState.compactSwitched) {
+          const spanY = Math.max(1, Math.abs(shuttleState.startY - target.top));
+          const progY = Math.max(0, Math.min(1, Math.abs(shuttleState.startY - shuttleState.y) / spanY));
+          if (progY >= 0.56 || shuttleState.w <= Math.max(target.width + 130, 270) || shuttleState.elapsedMs >= 160) {
+            shuttleState.compactSwitched = true;
+            curBar?.removeAttribute("data-shuttle-returning");
+            if (!applyIslandCompactInPlace(true)) {
+              renderBottom(true);
+            }
+          }
+        }
       }
 
       const vw = window.innerWidth;
@@ -2819,8 +3044,9 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       const dt = Math.max(0.002, Math.min(0.025, rawDt));
       shuttleState.elapsedMs += dt * 1000;
 
-      const target = resolveLiveTarget(shuttleState.targetIsHome);
-      const minSafeW = Math.max(180, Math.min(fromRect.width, target.width) - 4);
+      const minSafeW = shuttleState.targetIsHome
+        ? Math.max(118, Math.min(fromRect.width, target.width) - 10)
+        : Math.max(124, Math.min(fromRect.width, target.width) - 4);
 
       // 2 子步半隐式欧拉弹簧积分
       const h = dt / 2;
@@ -2878,8 +3104,14 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
 
       if (settled || shuttleState.elapsedMs > 1500) {
         shuttleState.active = false;
-        const finalLeft = Math.round(Math.max(12, Math.min(target.cx - target.width / 2, vw - target.width - 12)));
-        lastStableRect = { left: finalLeft, top: target.top, width: target.width };
+        shuttleState.compactSwitched = true;
+        renderBottom(true);
+        const finalTarget = resolveLiveTarget(shuttleState.targetIsHome);
+        const finalLeft = Math.round(
+          Math.max(12, Math.min(finalTarget.cx - finalTarget.width / 2, vw - finalTarget.width - 12))
+        );
+        lastStableRect = { left: finalLeft, top: finalTarget.top, width: finalTarget.width };
+        persistDockState(lastStableRect, shuttleState.targetIsHome, true);
         // 落地后立刻降回安全层级（仍低于原生 @/+ 弹窗层）并锁定精确位置
         syncAnchors(false);
         return;
@@ -2919,12 +3151,13 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       lastDomScanAt = now;
       cachedFound = findComposerPill(document);
     }
-    const found = cachedFound;
+    let found = cachedFound;
 
     // 1) 本地预览页：保持原有流内插入
     if (found?.explicit && found.pill.parentElement) {
       cancelShuttle();
       restorePaddedContainer();
+      bottomBaseStyled = false;
       const composer = found.pill;
       if (topHost.parentElement !== composer.parentElement || topHost.nextSibling !== composer) {
         topHost.style.cssText = "width:100%;margin:0 auto 10px;position:relative;z-index:20;";
@@ -2937,9 +3170,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       topRoot.style.removeProperty("--gb-top-max-h");
       if (needDomScan || !cachedModes?.container?.isConnected) {
         cachedModes = findModesInfo(document, null);
-        if (cachedModes?.refBtn) refreshRefButtonStyle(cachedModes.refBtn);
       }
-      ensureBridgeModeButton(cachedModes, false);
       return;
     }
 
@@ -2950,23 +3181,33 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     const topZ = baseZ + 4;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const restTransition = hasInitialAnchor
-      ? "transition:transform 360ms cubic-bezier(0.34,1.38,0.64,1),width 360ms cubic-bezier(0.34,1.38,0.64,1),opacity 180ms ease;"
-      : "";
 
+    // 若旧输入胶囊短暂隐藏或已卸载，立刻重扫；若暂无可见胶囊，不提前 return，直接落入无 pill 分支避免漏掉返程路由翻转
+    let pillRect = null;
     if (found?.pill) {
+      pillRect = found.pill.getBoundingClientRect();
+      if (!isVisibleRect(pillRect, 120, 24)) {
+        const fresh = findComposerPill(document);
+        if (fresh?.pill && fresh.pill !== found.pill) {
+          cachedFound = fresh;
+          found = fresh;
+          pillRect = fresh.pill.getBoundingClientRect();
+        } else if (!fresh?.pill) {
+          cachedFound = null;
+          found = null;
+          pillRect = null;
+        } else {
+          return;
+        }
+      }
+    }
+
+    if (found?.pill && pillRect) {
       const pill = found.pill;
       if (pillResizeObserver && observedPill !== pill) {
         if (observedPill) pillResizeObserver.unobserve(observedPill);
         pillResizeObserver.observe(pill);
         observedPill = pill;
-      }
-
-      let pillRect = pill.getBoundingClientRect();
-      if (!isVisibleRect(pillRect, 120, 24)) {
-        cachedFound = findComposerPill(document);
-        if (!cachedFound?.pill || cachedFound.pill === pill) return;
-        return syncAnchors(true);
       }
 
       const modeRefNode = cachedModes?.refBtn || cachedModes?.container;
@@ -2975,16 +3216,18 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         (!cachedModes.container?.isConnected ||
           (cachedModes.refBtn && !cachedModes.refBtn.isConnected) ||
           !isVisibleRect(modeRefNode.getBoundingClientRect(), 20, 16));
-      if (needDomScan || modesInvalid) {
+      const homePathNow = isHomeUrlPath(curPath);
+      const needModesRescan =
+        needDomScan || modesInvalid || (homePathNow && !cachedModes && now - lastModesScanAt > 90);
+      if (needModesRescan) {
+        lastModesScanAt = now;
         cachedModes = findModesInfo(document, pillRect);
-        if (cachedModes?.refBtn) refreshRefButtonStyle(cachedModes.refBtn);
         cachedHeadingEl = cachedModes ? findHomeHeadingEl(document, pillRect) : null;
       }
       const modes = cachedModes;
       const isHomeMode = isHomePage(document, modes);
       const modeFlipped = hasInitialAnchor && isHomeMode !== lastIsHomeMode;
       lastIsHomeMode = isHomeMode;
-      ensureBridgeModeButton(isHomeMode ? modes : null, true, baseZ);
 
       // 会话页（非首页）且输入框贴近视口底边时，给输入外框补足底部呼吸间距
       if (!isHomeMode) {
@@ -3039,12 +3282,25 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         topRoot.style.setProperty("--gb-top-max-h", `${maxDrawerH}px`);
       }
 
+      // 跨文档跳转/整页重载接力：若刚从另一形态跳转回来，首次挂载即续播平滑穿梭动画
+      if (!handoffChecked && !hasInitialAnchor) {
+        handoffChecked = true;
+        const handoff = consumeDockHandoff(isHomeMode);
+        if (handoff) {
+          lastStableRect = { left: handoff.left, top: handoff.top, width: handoff.width };
+          hasInitialAnchor = true;
+          startIslandShuttle(isHomeMode);
+          syncChatBottomClearance();
+          return;
+        }
+      }
+
       if (modeFlipped) {
         startIslandShuttle(isHomeMode);
       } else if (!shuttleState.active) {
         const barEl = bottomRoot.querySelector(".gb-bar");
         if (barEl && barEl.getAttribute("data-island") !== String(isHomeMode)) {
-          barEl.setAttribute("data-island", String(isHomeMode));
+          renderBottom(true);
         }
         if (isHomeMode) {
           barWidth = measureIslandWidth(pillWidth);
@@ -3053,13 +3309,22 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         } else {
           barWidth = pillWidth;
           barLeft = pillLeft;
-          bottomTop = Math.round(Math.min(pillRect.bottom + 6, vh - 42));
+          const atBottom = pillRect.bottom >= vh * 0.78;
+          bottomTop = atBottom
+            ? Math.round(Math.min(pillRect.bottom + 6, vh - 42))
+            : Math.round(Math.max(60, vh - 44));
         }
-        const nextBottomCss =
-          `position:fixed;left:0;top:0;transform:translate3d(${barLeft}px,${bottomTop}px,0);width:${barWidth}px;` +
-          `z-index:${baseZ};margin:0;box-sizing:border-box;opacity:1;transform-origin:50% 50%;will-change:transform,width;${restTransition}`;
-        if (bottomHost.style.cssText !== nextBottomCss) bottomHost.style.cssText = nextBottomCss;
+        applyBottomRestStyle({
+          left: barLeft,
+          top: bottomTop,
+          width: barWidth,
+          zIndex: baseZ,
+          opacity: 1,
+          pointerEvents: "auto",
+          withTransition: hasInitialAnchor,
+        });
         lastStableRect = { left: barLeft, top: bottomTop, width: barWidth };
+        persistDockState(lastStableRect, isHomeMode);
       }
 
       if (!hasInitialAnchor) {
@@ -3071,7 +3336,6 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     } else {
       restorePaddedContainer();
       restoreChatClearance();
-      hideBridgeModeButton();
       const homeUrl = isHomePage(document, null);
       const modeFlipped = hasInitialAnchor && homeUrl !== lastIsHomeMode;
       lastIsHomeMode = homeUrl;
@@ -3091,21 +3355,39 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         topRoot.style.setProperty("--gb-top-max-h", "468px");
       }
 
+      if (!handoffChecked && !hasInitialAnchor && homeUrl) {
+        handoffChecked = true;
+        const handoff = consumeDockHandoff(true);
+        if (handoff) {
+          lastStableRect = { left: handoff.left, top: handoff.top, width: handoff.width };
+          hasInitialAnchor = true;
+          startIslandShuttle(true);
+          return;
+        }
+      }
+
       if (modeFlipped) {
         startIslandShuttle(homeUrl);
       } else if (!shuttleState.active) {
         const barEl = bottomRoot.querySelector(".gb-bar");
         if (barEl && barEl.getAttribute("data-island") !== String(homeUrl)) {
-          barEl.setAttribute("data-island", String(homeUrl));
+          renderBottom(true);
         }
         if (homeUrl) {
           // 首页刚刷新且输入胶囊尚未挂载时：直接一步就位顶部灵动岛，彻底消除闪底再跳上
           const barWidth = measureIslandWidth(Math.min(680, vw - 28));
           const barLeft = Math.round(Math.max(12, Math.min(centerX - barWidth / 2, vw - barWidth - 12)));
-          bottomHost.style.cssText =
-            `position:fixed;left:0;top:0;transform:translate3d(${barLeft}px,14px,0);width:${barWidth}px;` +
-            `z-index:${baseZ};margin:0;box-sizing:border-box;opacity:1;transform-origin:50% 50%;will-change:transform,width;${restTransition}`;
+          applyBottomRestStyle({
+            left: barLeft,
+            top: 14,
+            width: barWidth,
+            zIndex: baseZ,
+            opacity: 1,
+            pointerEvents: "auto",
+            withTransition: hasInitialAnchor,
+          });
           lastStableRect = { left: barLeft, top: 14, width: barWidth };
+          persistDockState(lastStableRect, true);
           if (!hasInitialAnchor) {
             requestAnimationFrame(() => {
               hasInitialAnchor = true;
@@ -3116,11 +3398,18 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           const barWidth = Math.round(Math.min(720, vw - 28));
           const barLeft = Math.round(Math.max(12, Math.min(centerX - barWidth / 2, vw - barWidth - 12)));
           const bottomTop = Math.round(Math.max(60, vh - 46));
-          bottomHost.style.cssText =
-            `position:fixed;left:0;top:0;transform:translate3d(${barLeft}px,${bottomTop}px,0);width:${barWidth}px;` +
-            `z-index:${baseZ};margin:0;box-sizing:border-box;opacity:${hasInitialAnchor ? 1 : 0};pointer-events:${hasInitialAnchor ? "auto" : "none"};transform-origin:50% 50%;will-change:transform,width;${restTransition}`;
+          applyBottomRestStyle({
+            left: barLeft,
+            top: bottomTop,
+            width: barWidth,
+            zIndex: baseZ,
+            opacity: hasInitialAnchor ? 1 : 0,
+            pointerEvents: hasInitialAnchor ? "auto" : "none",
+            withTransition: hasInitialAnchor,
+          });
           if (hasInitialAnchor) {
             lastStableRect = { left: barLeft, top: bottomTop, width: barWidth };
+            persistDockState(lastStableRect, false);
           }
         }
       }
@@ -3217,6 +3506,26 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       }
     } finally {
       state.decidingIds.delete(item.id);
+      renderAll();
+    }
+  }
+
+  async function submitStopCall(callId) {
+    if (!callId || state.stoppingCallIds.has(callId) || typeof transport.stopCall !== "function") return;
+    state.stoppingCallIds.add(callId);
+    renderAll();
+    try {
+      await transport.stopCall(callId);
+      showToast("已在本机停止正在运行的命令");
+      await refreshAll(false, true);
+    } catch (error) {
+      if (error?.code === "not_found" || error?.code === "already_finished") {
+        await refreshAll(false, true);
+      } else {
+        showToast(error?.message || "停止命令失败", "error");
+      }
+    } finally {
+      state.stoppingCallIds.delete(callId);
       renderAll();
     }
   }
@@ -3473,15 +3782,32 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     }
 
     if (isRunning) {
+      const stoppableActive = (state.dashboard?.activeCalls ?? []).find((c) => c?.stoppable && c.approvalId === item.id);
+      const runningControls = [
+        el("div", { class: "gb-running-inline", role: "status", "aria-live": "polite" }, [
+          el("span", { class: "gb-spinner", "aria-hidden": "true" }),
+          el("span", { text: "执行中" }),
+        ]),
+      ];
+      if (stoppableActive && typeof transport.stopCall === "function") {
+        const stopping = state.stoppingCallIds.has(stoppableActive.id);
+        const stopBtn = el(
+          "button",
+          {
+            type: "button",
+            class: "gb-btn-danger",
+            disabled: stopping,
+            title: "直接在本机终止当前正在执行的命令",
+            text: stopping ? "停止中…" : "停止",
+          }
+        );
+        stopBtn.addEventListener("click", () => submitStopCall(stoppableActive.id));
+        runningControls.push(stopBtn);
+      }
       inner.append(
         el("div", { class: "gb-apr-foot" }, [
           leftFoot,
-          el("div", { class: "gb-apr-actions" }, [
-            el("div", { class: "gb-running-inline", role: "status", "aria-live": "polite" }, [
-              el("span", { class: "gb-spinner", "aria-hidden": "true" }),
-              el("span", { text: "执行中" }),
-            ]),
-          ]),
+          el("div", { class: "gb-apr-actions" }, runningControls),
         ])
       );
       return card;
@@ -3688,10 +4014,9 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     const isOfflineOnly = !state.transportError && !svcReady;
     const isChromium = transport.browserKind === "chromium";
     const extId = transport.extensionId || "";
-    const step1Cmd =
-      isChromium && extId
-        ? `bash scripts/install.sh --chrome-id ${extId}`
-        : "bash scripts/install.sh";
+    const win = isWindowsPlatform();
+    const step1Cmd = formatInstallCommand({ isWindows: win, extId: isChromium ? extId : "" });
+    const sampleProj = sampleProjectPath(win);
 
     let steps;
     let introText;
@@ -3750,7 +4075,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       statusHint = state.transportError || "状态：未检测到本机助手";
       steps = [
         { num: "1", title: "安装本机服务并注册当前浏览器通信助手", cmd: step1Cmd },
-        { num: "2", title: "登记允许 Gemini 访问的项目目录", cmd: "gemini-bridge add /path/to/project" },
+        { num: "2", title: "登记允许 Gemini 访问的项目目录", cmd: `gemini-bridge add ${sampleProj}` },
         { num: "3", title: "同时启动本机服务与免费 HTTPS 隧道，贴入 Gemini", cmd: "gemini-bridge tunnel" },
       ];
     }
@@ -3894,11 +4219,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       svgIcon("close", 14),
     ]);
     closeBtn.addEventListener("click", () => {
-      state.drawerTab = null;
-      state.moreSettingsOpen = false;
-      state.projectMenuOpen = false;
-      state.riskConfirm = null;
-      renderAll();
+      closeDrawerWithSmoothIsland();
     });
 
     drawer.append(el("div", { class: "gb-drawer-head" }, [titleWrap, closeBtn]));
@@ -3913,7 +4234,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       if (dash.service?.state !== "ready") {
         body.append(renderSetupGuideContent());
       } else if (dash.projects.length === 0) {
-        body.append(el("div", { class: "gb-empty", text: "还没有登记项目，请先运行 gemini-bridge add /path/to/project。" }));
+        body.append(el("div", { class: "gb-empty", text: `还没有登记项目，请先运行 gemini-bridge add ${sampleProjectPath()}。` }));
       } else if (!notInstalled && dash.connections.length === 0) {
         body.append(renderSetupGuideContent());
       } else if (state.riskConfirm) {
@@ -4610,13 +4931,15 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     const dash = state.dashboard;
     // 1) 后端若直接上报正在进行中的调用列表（向前兼容）
     if (Array.isArray(dash?.activeCalls) && dash.activeCalls.length > 0) {
-      const first = dash.activeCalls[0];
+      const stoppable = dash.activeCalls.find((c) => c && c.stoppable && c.id);
+      const first = stoppable || dash.activeCalls[0];
       const act = first?.action || first?.tool || "";
       return {
         active: true,
         mode: "running",
         risk: isHighRiskItem({ action: act, risk: first?.risk }) ? "high" : "normal",
         label: act ? `调用中 · ${formatAction(act)}` : "调用 MCP 中",
+        stopCallId: stoppable ? stoppable.id : null,
       };
     }
 
@@ -4686,7 +5009,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     return { active: false, mode: "idle", risk: "normal", label: null };
   }
 
-  function renderBottom() {
+  function renderBottom(skipSync = false) {
     const dash = state.dashboard;
     const svcState = state.transportError
       ? "error"
@@ -4712,26 +5035,65 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
             : "calling"
         : svcState;
 
-    const left = el("div", { class: "gb-bar-left" }, [
-      el("span", { class: "gb-brand-pill", title: "Gemini Bridge 本机服务状态" }, [
-        transport.iconUrl ? el("img", { src: transport.iconUrl, alt: "", width: "14", height: "14" }) : null,
-        el("span", { text: "Gemini Bridge" }),
-        el("span", { class: "gb-dot", "data-s": dotState }),
-        svcState === "offline"
-          ? el("span", { style: "color:var(--warn);font-weight:450;", text: "离线" })
-          : svcState === "error"
-            ? el("span", { style: "color:var(--danger);font-weight:450;", text: "未连接" })
-            : null,
-      ]),
-    ]);
+    const islandMode = !cachedFound?.explicit && lastIsHomeMode;
+    const visualIsland = shuttleState.active && shuttleState.holdFrames > 0 ? !shuttleState.targetIsHome : islandMode;
+    const hasUrgentIslandActivity = Boolean(
+      mcpSignal.active ||
+        active.length > 0 ||
+        state.detectedConsentCards.length > 0 ||
+        state.drawerTab
+    );
+    const isShuttleReturning = Boolean(
+      shuttleState.active &&
+        shuttleState.targetIsHome &&
+        shuttleState.holdFrames === 0 &&
+        !shuttleState.compactSwitched &&
+        !state.islandExpanded &&
+        !hasUrgentIslandActivity
+    );
+    const islandCompact = Boolean(
+      visualIsland && !isShuttleReturning && !state.islandExpanded && !hasUrgentIslandActivity
+    );
+    const brandIcon = transport.iconUrl
+      ? el("img", { src: transport.iconUrl, alt: "", width: visualIsland ? "15" : "14", height: visualIsland ? "15" : "14" })
+      : svgIcon("spark", visualIsland ? 14 : 13);
 
+    const statusDotEl = el("span", { class: "gb-dot", "data-s": dotState });
+    const statusTextEl =
+      svcState === "offline"
+        ? el("span", { style: "color:var(--warn);font-weight:450;", text: "离线" })
+        : svcState === "error"
+          ? el("span", { style: "color:var(--danger);font-weight:450;", text: "未连接" })
+          : null;
+
+    const midExtras = [];
     if (mcpSignal.active && mcpSignal.label) {
-      left.append(
+      midExtras.push(
         el("span", { class: "gb-bar-live", "data-risk": mcpSignal.risk, title: mcpSignal.label }, [
           el("span", { class: "gb-bar-live-dot", "aria-hidden": "true" }),
           el("span", { text: mcpSignal.label }),
         ])
       );
+      if (mcpSignal.stopCallId && typeof transport.stopCall === "function") {
+        const stopping = state.stoppingCallIds.has(mcpSignal.stopCallId);
+        const stopBtn = el(
+          "button",
+          {
+            type: "button",
+            class: "gb-stop-pill",
+            disabled: stopping,
+            "data-call-id": mcpSignal.stopCallId,
+            title: "直接在本机停止当前正在执行的命令",
+            "aria-label": "停止当前本机命令",
+          },
+          [
+            el("span", { class: "gb-stop-sq", "aria-hidden": "true" }),
+            el("span", { text: stopping ? "停止中…" : "停止" }),
+          ]
+        );
+        stopBtn.addEventListener("click", () => submitStopCall(mcpSignal.stopCallId));
+        midExtras.push(stopBtn);
+      }
     }
 
     const needsPair =
@@ -4751,7 +5113,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         [svgIcon("terminal", 12), el("span", { text: needsPair ? "配对 Gemini" : "连接本机" })]
       );
       guideBtn.addEventListener("click", () => openOrToggleDrawer("setup"));
-      left.append(el("span", { class: "gb-bar-sep", "aria-hidden": "true" }), guideBtn);
+      midExtras.push(el("span", { class: "gb-bar-sep", "aria-hidden": "true" }), guideBtn);
     }
 
     if (active.length > 0) {
@@ -4765,7 +5127,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         state.cardMinimized = !state.cardMinimized;
         renderAll();
       });
-      left.append(pendingBtn);
+      midExtras.push(pendingBtn);
     }
 
     if (state.detectedConsentCards.length > 0) {
@@ -4786,7 +5148,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         renderTop();
         renderBottom();
       });
-      left.append(consentChip);
+      midExtras.push(consentChip);
     }
 
     const right = el("div", { class: "gb-bar-right" });
@@ -4823,19 +5185,89 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           "data-tone": settingsTone,
           title: settingsTitle,
         },
-        [svgIcon("sliders", 13), el("span", { text: settingsLabel })]
+        [svgIcon("sliders", 13), el("span", { class: "gb-bar-btn-text-cap", text: settingsLabel })]
       );
       settingsBtn.addEventListener("click", () => openOrToggleDrawer("settings"));
       right.append(settingsBtn);
     }
 
-    const islandMode = !cachedFound?.explicit && lastIsHomeMode;
-    const visualIsland = shuttleState.active && shuttleState.holdFrames > 0 ? !shuttleState.targetIsHome : islandMode;
-    const barChildren =
-      right.children.length > 0
-        ? [left, el("span", { class: "gb-island-sep", "aria-hidden": "true" }), right]
-        : [left];
-    const barNode = el("div", { class: "gb-bar", "data-island": String(visualIsland) }, barChildren);
+    let barNode;
+    if (visualIsland) {
+      const brandTitle =
+        svcState === "offline"
+          ? "Gemini Bridge（本机离线，悬停或点击展开）"
+          : svcState === "error"
+            ? "Gemini Bridge（未连接，悬停或点击展开）"
+            : "Gemini Bridge（悬停或点击展开）";
+      const brandPill = el("span", { class: "gb-brand-pill", title: brandTitle }, [
+        brandIcon,
+        el("span", { text: "Gemini Bridge" }),
+      ]);
+      const extraChildren = [statusDotEl, statusTextEl, ...midExtras];
+      if (right.children.length > 0) {
+        extraChildren.push(el("span", { class: "gb-island-sep", "aria-hidden": "true" }), right);
+      }
+      const islandExtra = el(
+        "div",
+        {
+          class: "gb-island-extra",
+          "aria-hidden": String(islandCompact),
+        },
+        extraChildren
+      );
+      barNode = el(
+        "div",
+        {
+          class: "gb-bar",
+          role: islandCompact ? "button" : null,
+          tabindex: islandCompact ? "0" : null,
+          "aria-label": islandCompact ? "展开 Gemini Bridge 控制台" : "Gemini Bridge 控制台",
+          "aria-expanded": String(!islandCompact),
+          "data-island": "true",
+          "data-island-compact": String(islandCompact),
+          "data-shuttle-returning": isShuttleReturning ? "true" : null,
+        },
+        [brandPill, islandExtra]
+      );
+      barNode.addEventListener("click", (ev) => {
+        if (barNode.getAttribute("data-island-compact") !== "true") return;
+        ev.stopPropagation();
+        clearTimeout(islandHoverTimer);
+        setIslandExpanded(true);
+      });
+      barNode.addEventListener("keydown", (ev) => {
+        if (barNode.getAttribute("data-island-compact") !== "true") return;
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          ev.stopPropagation();
+          clearTimeout(islandHoverTimer);
+          setIslandExpanded(true);
+        }
+      });
+    } else {
+      const left = el("div", { class: "gb-bar-left" }, [
+        el("span", { class: "gb-brand-pill", title: "Gemini Bridge 本机服务状态" }, [
+          brandIcon,
+          el("span", { text: "Gemini Bridge" }),
+          statusDotEl,
+          statusTextEl,
+        ]),
+        ...midExtras,
+      ]);
+      const barChildren =
+        right.children.length > 0
+          ? [left, el("span", { class: "gb-island-sep", "aria-hidden": "true" }), right]
+          : [left];
+      barNode = el(
+        "div",
+        {
+          class: "gb-bar",
+          "data-island": "false",
+          "data-island-compact": "false",
+        },
+        barChildren
+      );
+    }
 
     // 光晕三态生命周期：on（柔和点亮） -> fading（1.1s 边旋转边柔和黯淡） -> off（卸载图层零开销）
     let glowPhase = "off";
@@ -4921,7 +5353,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     );
 
     bottomRoot.replaceChildren(shell);
-    if (islandMode && !shuttleState.active) {
+    if (!skipSync && islandMode && !shuttleState.active) {
       syncAnchors(false);
     }
   }
@@ -5121,39 +5553,61 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         state.riskConfirm = null;
         renderTop();
       } else if (state.drawerTab) {
-        state.drawerTab = null;
-        state.moreSettingsOpen = false;
-        renderAll();
+        closeDrawerWithSmoothIsland();
+      } else if (state.islandExpanded) {
+        clearTimeout(islandHoverTimer);
+        setIslandExpanded(false);
       }
     }
   };
   document.addEventListener("keydown", onKeyDown);
 
   const onResize = () => scheduleTrack(200, true);
-  const onPopState = () => scheduleTrack(540, true);
+  const onPopState = () => scheduleTrack(640, true);
+  const onPageShow = () => scheduleTrack(640, true);
+  const onPageHide = () => {
+    const rect = shuttleState.active
+      ? { left: shuttleState.cx - shuttleState.w / 2, top: shuttleState.y, width: shuttleState.w }
+      : lastStableRect || snapshotBottomRect();
+    persistDockState(rect, lastIsHomeMode, true);
+  };
   const onTransitionEnd = () => syncAnchors(false);
   const onPageClick = (event) => {
     const target = event.target;
     if (
       target === topHost ||
       target === bottomHost ||
-      target === bridgeModeBtn ||
       topHost.contains(target) ||
-      bottomHost.contains(target) ||
-      bridgeModeBtn?.contains(target)
+      bottomHost.contains(target)
     ) {
       return;
     }
+    // 提前刷新停泊坐标接力（防止点击 <a> 发起新对话触发跨文档重载时丢掉起飞位置）
+    onPageHide();
     if (state.allowMenuItemId) {
       state.allowMenuItemId = null;
       renderTop();
     }
-    scheduleTrack(460, true);
+    if (state.islandExpanded && !state.drawerTab) {
+      clearTimeout(islandHoverTimer);
+      setIslandExpanded(false);
+    }
+    scheduleTrack(620, true);
   };
   window.addEventListener("resize", onResize, { passive: true });
   window.addEventListener("popstate", onPopState);
+  window.addEventListener("pageshow", onPageShow);
+  window.addEventListener("pagehide", onPageHide);
+  window.addEventListener("beforeunload", onPageHide);
   document.addEventListener("transitionend", onTransitionEnd, true);
   document.addEventListener("click", onPageClick, true);
+
+  routeWatchTimer = setInterval(() => {
+    if (destroyed) return;
+    if ((location.pathname || "/") !== lastPathname) {
+      scheduleTrack(620, true);
+    }
+  }, 220);
 
   let mutateTimer = null;
   const observer = new MutationObserver((records) => {
@@ -5239,9 +5693,14 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     destroy: () => {
       destroyed = true;
       unsubSkipStorage?.();
+      bottomRoot.removeEventListener("mouseenter", onIslandMouseEnter);
+      bottomRoot.removeEventListener("mouseleave", onIslandMouseLeave);
       document.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("beforeunload", onPageHide);
       document.removeEventListener("transitionend", onTransitionEnd, true);
       document.removeEventListener("click", onPageClick, true);
       observer.disconnect();
@@ -5251,15 +5710,16 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       cancelShuttle();
       restorePaddedContainer();
       restoreChatClearance();
-      bridgeModeBtn?.remove();
       for (const elNode of document.querySelectorAll("[data-gb-hijacked]")) {
         elNode.removeAttribute("data-gb-hijacked");
       }
       hijackStyle?.remove();
       clearInterval(pollTimer);
+      clearInterval(routeWatchTimer);
       clearTimeout(liveTimer);
       clearTimeout(recentCallTimer);
       clearTimeout(glowFadeTimer);
+      clearTimeout(islandHoverTimer);
       clearInterval(countdownTimer);
       topHost.remove();
       bottomHost.remove();

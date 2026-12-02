@@ -79,6 +79,8 @@ def tree_stamp(folder):
         raise exc
 
     for base, dirs, names in os.walk(folder, onerror=fail):
+        if os.name == "nt":
+            dirs[:] = [d for d in dirs if not (Path(base) / d).lstat().st_file_attributes & 0x400]
         dirs.sort()
         for name in sorted(dirs + names):
             p = Path(base) / name
@@ -285,7 +287,7 @@ class Resolver:
             if action == "write_file":
                 detail = f"写入 {len(a['content'])} 个{a['encoding']}字符，允许覆盖={a['overwrite']}。"
         elif action in ("git_read", "git_exec"):
-            checkout = self.projects.guard(a["repo_path"])
+            checkout = self.projects.file_path(a["repo_path"])
             project_roots = self.project_roots(checkouts)
             project = self.owner(checkout, project_roots)
             self.projects.select(project, str(checkout), checkouts=checkouts)

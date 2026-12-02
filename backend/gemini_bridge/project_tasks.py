@@ -14,6 +14,7 @@ from typing import Annotated
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from .platform_files import open_read
 from .local_runtime import LocalRun, stop_session
 
 
@@ -60,8 +61,15 @@ class TaskRuns:
             try:
                 # Keep the outer gate's stdout separate from its individual item logs.
                 with (self.base / (tag + ".log")).open("xb") as output:
+                    options = {"start_new_session": True}
+                    job = None
+                    if os.name == "nt":
+                        from .windows_jobs import contained
+                        job, argv = contained(argv)
+                        options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
                     proc = subprocess.Popen(argv, cwd=cwd, env=runtime.env, stdin=subprocess.DEVNULL,
-                                            stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+                                            stdout=output, stderr=subprocess.STDOUT, **options)
+                    proc.windows_job = job
             except BaseException:
                 runtime.close()
                 raise
@@ -91,6 +99,8 @@ class TaskRuns:
                     entry["reason"] = entry["reason"] or "timed_out"
                 stop_session(proc)
         finally:
+            if os.name == "nt":
+                proc.windows_job.Close()
             entry["runtime"].close()
             with self.lock:
                 meta.update(state=entry["reason"] or ("succeeded" if proc.returncode == 0 else "failed"),
@@ -105,7 +115,7 @@ class TaskRuns:
             path = self.base / (tag + ".json")
             if not path.is_file():
                 raise ValueError("Unknown or expired task job_id.")
-            meta = json.loads(path.read_text())
+            meta = json.loads(path.read_text(encoding="utf-8"))
             if meta["state"] == "running" and tag not in self.active:
                 meta.update(state="interrupted", exit_code=None)
             with path.with_suffix(".log").open("rb") as f:
@@ -136,7 +146,7 @@ class TaskRuns:
             log = self.projects.path(checkout, artifact / (item + ".log"))
             if not log.is_relative_to(artifact):
                 raise ValueError("Item log must stay in its recorded artifact directory.")
-            with os.fdopen(os.open(log, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+            with os.fdopen(open_read(log), "rb") as stream:
                 if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                     raise ValueError("Gate log is not a regular file.")
                 end = stream.seek(0, os.SEEK_END)
@@ -170,9 +180,23 @@ def add_task_tools(mcp, projects, bridge):
     @mcp.tool(annotations=change)
     async def run_task(task: str, project: str | None = None, worktree: str | None = None) -> dict:
         """Start an owner-registered project task in the selected checkout, e.g. menu/quick. No shell or extra arguments. Returns immediately with a job_id; call task_status."""
-        return await asyncio.to_thread(runs.start, task, project, worktree)
+        meta = await asyncio.to_thread(runs.start, task, project, worktree)
+        tag = meta["job_id"]
+        with runs.lock:
+            entry = runs.active.get(tag)
+        bind = getattr(getattr(mcp, "permissions", None), "bind_job", None)
+        if entry is not None and bind:
+            try:
+                bind(lambda: asyncio.to_thread(runs.cancel, tag, "interrupted"),
+                     lambda: entry["meta"]["state"])
+            except Exception:
+                await asyncio.to_thread(runs.cancel, tag)
+                raise
+        elif entry is None:
+            meta = await asyncio.to_thread(runs.status, tag, 4096)
+        return meta
 
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False))
     async def task_status(job_id: str, tail_bytes: Annotated[int, Field(ge=200, le=64000)] = 8000,
                           item: str | None = None) -> dict:
         """Read task state, exit code, failed gate items and console tail. Pass a reported item name for its detailed log tail. Recent completed receipts survive service restarts."""

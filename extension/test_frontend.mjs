@@ -9,7 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { scanGeminiConsentCards } from "./src/consent_detector.js";
-import { describePolicySummary, formatAction } from "./src/renderers.js";
+import { describePolicySummary, formatAction, formatInstallCommand, isWindowsPlatform, sampleProjectPath } from "./src/renderers.js";
 import { mountGeminiBridgeOverlay } from "./src/bridge_overlay.js";
 
 // 轻量 DOM 模拟，用于无浏览器依赖快速回归 DOM 识别器逻辑
@@ -467,6 +467,18 @@ function makeDoc(...cards) {
   assert.equal(cmdAllAllow.mode, "custom");
   assert.equal(cmdAllAllow.barLabel, "自定义 · 命令行自动放行");
   assert.equal(cmdAllAllow.elevated, true);
+
+  // 2H. 跨平台安装引导命令与路径示例校验（Windows / Linux）
+  assert.equal(isWindowsPlatform({ platform: "Win32" }), true);
+  assert.equal(isWindowsPlatform({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" }), true);
+  assert.equal(isWindowsPlatform({ platform: "Linux x86_64" }), false);
+  assert.equal(
+    formatInstallCommand({ isWindows: true, extId: "abcdefghijklmnopabcdefghijklmnop" }),
+    "pwsh -ExecutionPolicy Bypass -File scripts\\install.ps1 -ChromeId abcdefghijklmnopabcdefghijklmnop"
+  );
+  assert.equal(formatInstallCommand({ isWindows: true }), "pwsh -ExecutionPolicy Bypass -File scripts\\install.ps1");
+  assert.equal(sampleProjectPath(true), "D:\\path\\to\\project");
+  assert.equal(sampleProjectPath(false), "/path/to/project");
 }
 
 // ---------- 测试 3：双端 manifest 权限校验 ----------
@@ -516,6 +528,7 @@ function makeDoc(...cards) {
   const skipListeners = [];
   let mockApprovals = [];
   const decidedCalls = [];
+  const stoppedCalls = [];
   const transport = {
     mode: "extension",
     getDashboard: async () => structuredClone(mockDash),
@@ -525,6 +538,10 @@ function makeDoc(...cards) {
     decideApproval: async (id, decision) => {
       decidedCalls.push({ id, decision });
       return { id, status: "running" };
+    },
+    stopCall: async (id) => {
+      stoppedCalls.push(id);
+      return { id, status: "interrupted", stopped: true };
     },
     getSkipWebConsent: async () => skipVal,
     setSkipWebConsent: async (v) => {
@@ -639,7 +656,431 @@ function makeDoc(...cards) {
   await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(decidedCalls, [{ id: "apr_cmd_1", decision: "allow_all" }]);
 
+  // 4F. 灵动岛本机一键停止按钮：非 stoppable 调用不显示，stoppable: true 时显示并触发 stopCall(id)
+  mockApprovals = [];
+  mockDash = {
+    ...mockDash,
+    pendingCount: 0,
+    activeCalls: [{ id: "call_read", action: "read_project_files", projectId: "demo", startedAt: new Date().toISOString() }],
+  };
+  await overlay.refresh(false);
+  shell = getShell();
+  assert.equal(shell.querySelector(".gb-stop-pill"), null, "不可停止调用不应渲染停止按钮");
+
+  mockDash = {
+    ...mockDash,
+    activeCalls: [
+      { id: "call_cmd", action: "run_command", projectId: "demo", stoppable: true, startedAt: new Date().toISOString() },
+    ],
+  };
+  await overlay.refresh(false);
+  shell = getShell();
+  const stopBtn = shell.querySelector(".gb-stop-pill");
+  assert.ok(stopBtn, "带 stoppable: true 的进行中调用应渲染灵动岛停止按钮");
+  assert.ok(stopBtn.textContent.includes("停止"));
+  stopBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(stoppedCalls, ["call_cmd"], "点击灵动岛停止按钮应通过 transport.stopCall(id) 终止目标调用");
+
+  // 4G. 运行中审批卡按 approvalId 精准绑定停止按钮，并发多调用时不串扰误停
+  mockApprovals = [
+    {
+      id: "apr_run_self",
+      connectionId: "c1",
+      source: "Gemini",
+      action: "run_command",
+      projectId: "demo",
+      command: "sleep 30",
+      cwd: "/workspace/demo",
+      targets: ["/workspace/demo"],
+      impact: "执行长时间命令",
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 300000).toISOString(),
+      status: "running",
+    },
+  ];
+  mockDash = {
+    ...mockDash,
+    pendingCount: 1,
+    activeCalls: [
+      { id: "call_other", action: "run_command", projectId: "demo", stoppable: true, approvalId: "apr_other", startedAt: new Date().toISOString() },
+      { id: "call_self", action: "run_command", projectId: "demo", stoppable: true, approvalId: "apr_run_self", startedAt: new Date().toISOString() },
+    ],
+  };
+  await overlay.refresh(false);
+  const aprStopBtn = topHost?._shadow?.querySelector(".gb-apr-actions")?.querySelector(".gb-btn-danger");
+  assert.ok(aprStopBtn, "运行中审批卡命中自身 approvalId 时应渲染停止按钮");
+  aprStopBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(stoppedCalls, ["call_cmd", "call_self"], "审批卡停止按钮必须只停止自身 approvalId 对应的调用");
+
+  // 无匹配 approvalId 时，运行中审批卡绝不能错绑其他调用的停止按钮
+  mockDash = {
+    ...mockDash,
+    activeCalls: [
+      { id: "call_other", action: "run_command", projectId: "demo", stoppable: true, approvalId: "apr_other", startedAt: new Date().toISOString() },
+    ],
+  };
+  await overlay.refresh(false);
+  assert.equal(
+    topHost?._shadow?.querySelector(".gb-apr-actions")?.querySelector(".gb-btn-danger") ?? null,
+    null,
+    "未匹配自身 approvalId 时不应错绑别人的停止按钮"
+  );
+
   overlay.destroy();
 }
 
-console.log("[test_frontend] ALL PASSED (consent flat/nested/hijacked + strict policy summary + manifests + live overlay glow + command split button)");
+// ---------- 测试 5：首页顶部灵动岛默认对称收拢（仅图标 + 名称），点击/有活动自动展开 ----------
+{
+  const pill = new MockElement("input-area-v2", { class: "text-input-field" });
+  pill._rect = { left: 320, top: 420, width: 720, height: 64, right: 1040, bottom: 484 };
+  pill.append(new MockElement("div", { role: "textbox", contenteditable: "true" }));
+
+  const chatModeBtn = new MockElement("button", { type: "button" }, "对话");
+  chatModeBtn._rect = { left: 560, top: 510, width: 64, height: 34, right: 624, bottom: 544 };
+  const taskModeBtn = new MockElement("button", { type: "button" }, "任务");
+  taskModeBtn._rect = { left: 632, top: 510, width: 64, height: 34, right: 696, bottom: 544 };
+  const modeBar = new MockElement("div", { class: "modes" }).append(chatModeBtn, taskModeBtn);
+  modeBar._rect = { left: 556, top: 506, width: 144, height: 42, right: 700, bottom: 548 };
+
+  makeDoc(pill, modeBar);
+  globalThis.window.location = { pathname: "/app" };
+  globalThis.location = globalThis.window.location;
+
+  let homeDash = {
+    service: { state: "ready", version: "0.1.0", port: 47645 },
+    enforcement: "active",
+    mode: "local",
+    plugins: [],
+    connections: [{ id: "conn_1", label: "Gemini" }],
+    projects: [{ id: "pwqa", path: "/tmp/pwqa", tasks: [], isDefault: true }],
+    policies: [
+      {
+        projectId: "pwqa",
+        revision: 1,
+        policy: {
+          connectionId: "conn_1",
+          read: "allow",
+          write: "ask",
+          delete: "ask",
+          push: "deny",
+          power: "deny",
+          command: "allow",
+          commandAllowPrefixes: [],
+          tasks: {},
+          plugins: {},
+        },
+      },
+    ],
+    pendingCount: 0,
+    activeCalls: [],
+    lastToolCall: null,
+  };
+
+  const homeTransport = {
+    mode: "extension",
+    iconUrl: "moz-extension://test/icon.svg",
+    getDashboard: async () => structuredClone(homeDash),
+    listApprovals: async () => ({ items: [] }),
+    listActivity: async () => ({ items: [], nextCursor: null }),
+    saveProjectPolicy: async () => ({}),
+    decideApproval: async () => ({}),
+    stopCall: async () => ({ stopped: true }),
+    getSkipWebConsent: async () => false,
+    setSkipWebConsent: async () => {},
+    onSkipWebConsentChange: () => () => {},
+  };
+
+  const origHomeRaf = globalThis.requestAnimationFrame;
+  const homeRafs = [];
+  globalThis.requestAnimationFrame = (fn) => {
+    homeRafs.push(fn);
+    return homeRafs.length;
+  };
+  const homeOverlay = mountGeminiBridgeOverlay({ transport: homeTransport, shadowMode: "open" });
+  try {
+    await new Promise((r) => setTimeout(r, 25));
+    while (homeRafs.length) {
+      const fn = homeRafs.shift();
+      fn(performance.now());
+    }
+
+  const getHomeBar = () => {
+    const bottomHost = globalThis.document.querySelector('[data-gemini-bridge-host="bottom"]');
+    return bottomHost?._shadow?.querySelector(".gb-bar");
+  };
+  const getHomeHost = () => globalThis.document.querySelector('[data-gemini-bridge-host="bottom"]');
+
+  // 5A. 首页初次挂载即进入对称紧凑灵动岛：右侧抽屉区保留在 DOM 中但默认收拢隐藏（供双向抽屉过渡），不向对话/任务旁插破坏对称的浮动 Bridge 按钮
+  let bar = getHomeBar();
+  const initialBarRef = bar;
+  assert.ok(bar, "首页应渲染灵动岛");
+  assert.equal(bar.getAttribute("data-island"), "true", "首页应处于顶部灵动岛态");
+  assert.equal(bar.getAttribute("data-island-compact"), "true", "首页空闲时灵动岛应默认收拢");
+  const brandEl = bar.querySelector(".gb-brand-pill");
+  const extraEl = bar.querySelector(".gb-island-extra");
+  assert.ok(brandEl?.querySelector("img"), "收拢灵动岛应展示图标");
+  assert.equal(brandEl.textContent.trim(), "Gemini Bridge", `品牌区应严格为名称（不含状态点），实际: ${brandEl.textContent}`);
+  assert.equal(brandEl.querySelector(".gb-dot"), null, "品牌区内部不应挂状态点，避免收拢态偏左");
+  assert.ok(extraEl, "右侧抽屉区应采用同节点结构挂载在灵动岛内");
+  assert.equal(extraEl.getAttribute("aria-hidden"), "true", "收拢态右侧抽屉区应对外隐藏");
+  assert.equal(
+    globalThis.document.querySelector("[data-gb-bridge-mode-btn]"),
+    null,
+    "首页不应在对话/任务旁额外挂载破坏居中对称的 Bridge 浮动按钮"
+  );
+
+  // 5B. 点击收拢灵动岛：同节点原位展开显示记录和项目权限设置（不销毁重建 .gb-bar）
+  const compactWidth = parseFloat(getHomeHost().style.width);
+  bar.click();
+  bar = getHomeBar();
+  assert.equal(bar, initialBarRef, "展开灵动岛应复用同一个 .gb-bar 节点，保证 CSS 抽屉过渡连续");
+  assert.equal(bar.getAttribute("data-island-compact"), "false", "点击后灵动岛应展开");
+  assert.equal(bar.querySelector(".gb-island-extra")?.getAttribute("aria-hidden"), "false", "展开后右侧抽屉区应显露");
+  assert.ok(bar.querySelector(".gb-bar-right"), "展开后应显示右侧按钮栏");
+  assert.ok(bar.textContent.includes("记录") && bar.textContent.includes("pwqa"), "展开后应显示记录与项目权限");
+  const expandedWidth = parseFloat(getHomeHost().style.width);
+  assert.ok(expandedWidth > compactWidth, `展开宽度应大于收拢宽度（${expandedWidth} vs ${compactWidth}）`);
+
+  // 5B-2. 鼠标移出收回：同样复用同一个 .gb-bar 节点且保留右侧抽屉区在 DOM 内完成平滑收合，绝不瞬间删除 DOM
+  const bottomRoot = getHomeHost()._shadow?.querySelector(".gb-root");
+  for (const fn of [...(bottomRoot?._listeners?.get("mouseleave") ?? [])]) fn({ type: "mouseleave" });
+  await new Promise((r) => setTimeout(r, 380));
+  bar = getHomeBar();
+  assert.equal(bar, initialBarRef, "鼠标移开收回时必须保留同一个 .gb-bar 节点以播放抽屉收合动画");
+  assert.equal(bar.getAttribute("data-island-compact"), "true", "移开后应切回收拢态");
+  assert.ok(bar.querySelector(".gb-island-extra"), "收回后右侧抽屉区仍留在 DOM 中供平滑淡出与收合，不能瞬间删除");
+  assert.equal(bar.querySelector(".gb-island-extra").getAttribute("aria-hidden"), "true", "收回后右侧抽屉区应标记隐藏");
+  const collapsedWidth = parseFloat(getHomeHost().style.width);
+  assert.equal(collapsedWidth, compactWidth, `收回宽度应平滑回到原收拢宽度（${collapsedWidth} vs ${compactWidth}）`);
+  assert.ok(
+    (getHomeHost().style.transition || "").includes("320ms"),
+    `收回过渡应使用无下冲抽屉收合缓动，实际: ${getHomeHost().style.transition}`
+  );
+
+  // 5C. 打开设置抽屉再关闭并移出 -> 活跃调用自动撑开并带停止按钮
+  homeOverlay.openDrawer("settings");
+  bar = getHomeBar();
+  assert.equal(bar.getAttribute("data-island-compact"), "false", "抽屉打开期间灵动岛保持展开");
+
+  homeDash = {
+    ...homeDash,
+    activeCalls: [
+      { id: "call_home_1", action: "run_command", projectId: "pwqa", stoppable: true, startedAt: new Date().toISOString() },
+    ],
+  };
+  await homeOverlay.refresh(false);
+  bar = getHomeBar();
+  assert.equal(bar.getAttribute("data-island-compact"), "false", "有运行中调用时灵动岛应自动展开");
+    assert.ok(bar.querySelector(".gb-stop-pill"), "运行中调用展开的灵动岛应露出停止按钮");
+  } finally {
+    homeOverlay.destroy();
+    globalThis.requestAnimationFrame = origHomeRaf;
+  }
+}
+
+// ---------- 测试 6：首页 ↔ 对话页往返穿梭动画（含隐藏旧节点过滤与跨刷新坐标接力） ----------
+{
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancelRaf = globalThis.cancelAnimationFrame;
+  const origSessionStorage = globalThis.sessionStorage;
+  const origGetCS = globalThis.getComputedStyle;
+  const origWinAdd = globalThis.window.addEventListener;
+  const origWinRem = globalThis.window.removeEventListener;
+
+  const ssMap = new Map();
+  globalThis.sessionStorage = {
+    getItem: (k) => (ssMap.has(k) ? ssMap.get(k) : null),
+    setItem: (k, v) => ssMap.set(k, String(v)),
+    removeItem: (k) => ssMap.delete(k),
+  };
+
+  let rafSeq = 1;
+  const rafQueue = new Map();
+  let fakeNow = 1000;
+  globalThis.requestAnimationFrame = (fn) => {
+    const id = rafSeq++;
+    rafQueue.set(id, fn);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => {
+    rafQueue.delete(id);
+  };
+  const stepFrames = (count, dtMs = 16.67) => {
+    for (let i = 0; i < count; i++) {
+      fakeNow += dtMs;
+      const batch = [...rafQueue.entries()];
+      rafQueue.clear();
+      for (const [, fn] of batch) fn(fakeNow);
+    }
+  };
+
+  const winListeners = new Map();
+  globalThis.window.addEventListener = (type, fn) => {
+    if (!winListeners.has(type)) winListeners.set(type, new Set());
+    winListeners.get(type).add(fn);
+  };
+  globalThis.window.removeEventListener = (type, fn) => {
+    winListeners.get(type)?.delete(fn);
+  };
+  const emitWin = (type) => {
+    for (const fn of [...(winListeners.get(type) ?? [])]) fn({ type });
+  };
+
+  globalThis.getComputedStyle = (node) => ({
+    display: node?.getAttribute?.("data-mock-hidden") === "1" ? "none" : "block",
+    visibility: "visible",
+    opacity: "1",
+    backgroundColor: "rgb(14, 16, 21)",
+  });
+
+  const parseTranslateY = (host) => {
+    const t = host?.style?.transform || "";
+    const m = t.match(/translate3d\([^,]+,\s*([-\d.]+)px/);
+    return m ? Number(m[1]) : NaN;
+  };
+  const parseWidth = (host) => {
+    const w = host?.style?.width || "";
+    const m = w.match(/([-\d.]+)px/);
+    return m ? Number(m[1]) : NaN;
+  };
+
+  const pill = new MockElement("input-area-v2", { class: "text-input-field" });
+  pill._rect = { left: 320, top: 420, width: 720, height: 64, right: 1040, bottom: 484 };
+  pill.append(new MockElement("div", { role: "textbox", contenteditable: "true" }));
+
+  const chatModeBtn = new MockElement("button", { type: "button" }, "对话");
+  chatModeBtn._rect = { left: 560, top: 510, width: 64, height: 34, right: 624, bottom: 544 };
+  const taskModeBtn = new MockElement("button", { type: "button" }, "任务");
+  taskModeBtn._rect = { left: 632, top: 510, width: 64, height: 34, right: 696, bottom: 544 };
+  const modeBar = new MockElement("div", { class: "modes" }).append(chatModeBtn, taskModeBtn);
+  modeBar._rect = { left: 556, top: 506, width: 144, height: 42, right: 700, bottom: 548 };
+
+  const doc = makeDoc(pill, modeBar);
+  globalThis.window.location = { pathname: "/app" };
+  globalThis.location = globalThis.window.location;
+
+  const shuttleTransport = {
+    mode: "extension",
+    iconUrl: "moz-extension://test/icon.svg",
+    getDashboard: async () => ({
+      service: { state: "ready", version: "0.1.0", port: 47645 },
+      enforcement: "active",
+      mode: "local",
+      plugins: [],
+      connections: [{ id: "conn_1", label: "Gemini" }],
+      projects: [{ id: "pwqa", path: "/tmp/pwqa", tasks: [], isDefault: true }],
+      policies: [],
+      pendingCount: 0,
+      activeCalls: [],
+      lastToolCall: null,
+    }),
+    listApprovals: async () => ({ items: [] }),
+    listActivity: async () => ({ items: [], nextCursor: null }),
+    saveProjectPolicy: async () => ({}),
+    decideApproval: async () => ({}),
+    stopCall: async () => ({ stopped: true }),
+    getSkipWebConsent: async () => false,
+    setSkipWebConsent: async () => {},
+    onSkipWebConsentChange: () => () => {},
+  };
+
+  try {
+    const ov = mountGeminiBridgeOverlay({ transport: shuttleTransport, shadowMode: "open" });
+    await new Promise((r) => setTimeout(r, 15));
+    stepFrames(4); // 让 hasInitialAnchor 就位
+
+    const bottomHost = doc.querySelector('[data-gemini-bridge-host="bottom"]');
+    assert.equal(parseTranslateY(bottomHost), 14, "首页应停泊在顶部 14px");
+
+    // 6A. 首页 -> 开始新会话：应向下展开穿梭至底部
+    modeBar.remove();
+    const userTurn = new MockElement("user-query", {}, "你好");
+    userTurn._rect = { left: 320, top: 120, width: 720, height: 48, right: 1040, bottom: 168 };
+    doc.body.children[0].append(userTurn);
+    pill._rect = { left: 320, top: 790, width: 720, height: 64, right: 1040, bottom: 854 };
+    globalThis.location.pathname = "/app/chat-1";
+    emitWin("popstate");
+
+    const downYs = [];
+    for (let i = 0; i < 65; i++) {
+      stepFrames(1);
+      downYs.push(parseTranslateY(bottomHost));
+    }
+    assert.ok(downYs.some((y) => y > 80 && y < 780), `去程应有清晰中间飞行帧，实测: ${downYs.slice(0, 12).join(",")}`);
+    assert.ok(parseTranslateY(bottomHost) >= 840, `去程落地应在底部，实际: ${parseTranslateY(bottomHost)}`);
+    assert.equal(parseWidth(bottomHost), 720, "去程落地宽度应对齐输入框");
+
+    // 6B. 对话页 -> 返回首页（并故意保留一个 display:none 的隐藏 user-query 退场节点）
+    userTurn.setAttribute("data-mock-hidden", "1");
+    pill._rect = { left: 320, top: 420, width: 720, height: 64, right: 1040, bottom: 484 };
+    globalThis.location.pathname = "/app";
+    emitWin("popstate");
+
+    let sawReturningAttr = false;
+    const upYs = [];
+    const upWs = [];
+    for (let i = 0; i < 65; i++) {
+      stepFrames(1);
+      const y = parseTranslateY(bottomHost);
+      const w = parseWidth(bottomHost);
+      upYs.push(y);
+      upWs.push(w);
+      const curBar = bottomHost._shadow?.querySelector(".gb-bar");
+      if (curBar?.getAttribute("data-shuttle-returning") === "true") {
+        sawReturningAttr = true;
+      }
+    }
+    assert.ok(upYs.some((y) => y > 80 && y < 780), `返程应有清晰中间上飞帧，实测: ${upYs.slice(0, 14).join(",")}`);
+    assert.ok(sawReturningAttr, "返程前半段应开启平滑淡出态 data-shuttle-returning=true");
+    assert.equal(parseTranslateY(bottomHost), 14, `返程落地应精确回到顶部 14px，实际: ${parseTranslateY(bottomHost)}`);
+    const landedBar = bottomHost._shadow?.querySelector(".gb-bar");
+    assert.equal(landedBar?.getAttribute("data-island"), "true", "返程落地后应为灵动岛态");
+    assert.equal(landedBar?.getAttribute("data-island-compact"), "true", "返程落地后应切回对称紧凑小药丸");
+    assert.equal(landedBar?.getAttribute("data-shuttle-returning"), null, "返程落地后应清除 returning 过渡标记");
+
+    // 6C. 模拟对话页跨文档重载返回首页（sessionStorage 坐标接力）：新挂载即从底部飞回顶部
+    globalThis.sessionStorage.setItem(
+      "gemini_bridge_dock_handoff_v1",
+      JSON.stringify({ left: 320, top: 858, width: 720, isHome: false, ts: Date.now() })
+    );
+    ov.destroy();
+
+    const pill2 = new MockElement("input-area-v2", { class: "text-input-field" });
+    pill2._rect = { left: 320, top: 420, width: 720, height: 64, right: 1040, bottom: 484 };
+    pill2.append(new MockElement("div", { role: "textbox", contenteditable: "true" }));
+    const doc2 = makeDoc(pill2);
+    globalThis.location.pathname = "/app";
+
+    const ov2 = mountGeminiBridgeOverlay({ transport: shuttleTransport, shadowMode: "open" });
+    const bottomHost2 = doc2.querySelector('[data-gemini-bridge-host="bottom"]');
+    assert.equal(parseTranslateY(bottomHost2), 858, "跨刷新返回首页首帧应从保存的底部位置起飞");
+    const reloadUpYs = [];
+    for (let i = 0; i < 65; i++) {
+      stepFrames(1);
+      reloadUpYs.push(parseTranslateY(bottomHost2));
+    }
+    assert.ok(reloadUpYs.some((y) => y > 80 && y < 780), "跨刷新返回首页应完整播放中间飞行帧");
+    assert.equal(parseTranslateY(bottomHost2), 14, "跨刷新返回首页最终应落位顶部 14px");
+
+    // 同态刷新（首页 -> 首页）不应误触发穿梭动画
+    ov2.destroy();
+    const pill3 = new MockElement("input-area-v2", { class: "text-input-field" });
+    pill3._rect = { left: 320, top: 420, width: 720, height: 64, right: 1040, bottom: 484 };
+    const doc3 = makeDoc(pill3);
+    const ov3 = mountGeminiBridgeOverlay({ transport: shuttleTransport, shadowMode: "open" });
+    const bottomHost3 = doc3.querySelector('[data-gemini-bridge-host="bottom"]');
+    assert.equal(parseTranslateY(bottomHost3), 14, "首页同态刷新应直接落位顶部，不误触发穿梭");
+    ov3.destroy();
+  } finally {
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.cancelAnimationFrame = origCancelRaf;
+    globalThis.sessionStorage = origSessionStorage;
+    globalThis.getComputedStyle = origGetCS;
+    globalThis.window.addEventListener = origWinAdd;
+    globalThis.window.removeEventListener = origWinRem;
+  }
+}
+
+console.log("[test_frontend] ALL PASSED (consent flat/nested/hijacked + strict policy summary + manifests + live overlay glow + command split button + stopCall + approvalId binding + compact home island + bidirectional shuttle & reload handoff)");

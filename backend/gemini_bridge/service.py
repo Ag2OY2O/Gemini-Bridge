@@ -27,7 +27,7 @@ from .project_tree import add_search
 
 
 def build_app(state, port, origin, *, power=False, plugins=None, nonce):
-    root = Path("/")
+    root = None if sys.platform == "win32" else Path("/")
     projects = Projects(state / "projects.json", root, state)
     auth = OwnerAuth(state / "owner.sqlite3", origin, "registered project permissions")
     mcp = ProtectedMCP(
@@ -56,7 +56,7 @@ def build_app(state, port, origin, *, power=False, plugins=None, nonce):
     add_search(mcp, projects)
     add_trash(mcp, projects)
     tasks = add_task_tools(mcp, projects, state)
-    add_git_tools(mcp, root, state)
+    add_git_tools(mcp, root, state, projects)
     extensions = PluginContext(mcp, projects, state, auth)
     register_commands(extensions)
     extensions.capabilities["command"] = True

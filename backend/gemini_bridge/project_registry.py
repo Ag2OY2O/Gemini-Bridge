@@ -5,13 +5,35 @@ import shutil
 from pathlib import Path
 
 from .files import build_path_guard
+from .platform_files import validate_windows_path
+
+
+def find_git() -> str | None:
+    configured = os.environ.get("GEMINI_GIT_BIN")
+    if configured:
+        return shutil.which(configured)
+    if os.name != "nt":
+        for candidate in (Path.home() / "bin/git", Path("/usr/bin/git")):
+            if candidate.is_file():
+                return str(candidate)
+    return shutil.which("git")
+
+
+def require_git():
+    binary = find_git()
+    if binary is None:
+        raise FileNotFoundError("Git is unavailable. Install Git or set GEMINI_GIT_BIN to its executable.")
+    return binary
 
 
 def git(checkout, *args):
     env = {"PATH": os.environ.get("PATH", os.defpath), "LC_ALL": "C", "GIT_OPTIONAL_LOCKS": "0",
            "GIT_TERMINAL_PROMPT": "0"}
+    if os.name == "nt":
+        from .windows_jobs import environment
+        env = environment() | env
     return subprocess.run(
-        [shutil.which("git") or "git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(checkout), *args],
+        [require_git(), "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(checkout), *args],
         env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=12,
     ).stdout
 
@@ -32,6 +54,8 @@ class Projects:
 
     def checkouts(self, main):
         result = {}
+        if not find_git():
+            return result
         for record in git(main, "worktree", "list", "--porcelain", "-z").split(b"\x00\x00"):
             parts = record.split(b"\0")
             if not parts[0].startswith(b"worktree ") or any(p.startswith(b"prunable") for p in parts):
@@ -67,6 +91,8 @@ class Projects:
         return self.guard(str(path))
 
     def path(self, checkout, value):
+        if os.name == "nt":
+            validate_windows_path(value)
         rel = Path(value)
         if any(part.casefold() == ".git" for part in rel.parts):
             raise PermissionError("Git metadata is not a project document.")
@@ -77,7 +103,7 @@ class Projects:
 
     def describe(self, project=None, worktree=None):
         name, spec, path = self.select(project, worktree)
-        if (path / ".git").exists():
+        if (path / ".git").exists() and find_git():
             head = git(path, "rev-parse", "--short", "HEAD").decode().strip() if git_has_head(path) else None
             branch = git(path, "branch", "--show-current").decode().strip() or "(detached)"
             entries = git(path, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=normal")

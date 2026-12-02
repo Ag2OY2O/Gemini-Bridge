@@ -4,7 +4,7 @@ import json
 import sqlite3
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 
 from .command_policy import command_approval, command_prefix, valid_prefixes
@@ -45,6 +45,9 @@ class Store:
                 CREATE TABLE IF NOT EXISTS active_tool_calls(
                     instance TEXT NOT NULL, id TEXT NOT NULL, project TEXT NOT NULL,
                     action TEXT NOT NULL, started REAL NOT NULL, PRIMARY KEY(instance,id));
+                CREATE TABLE IF NOT EXISTS local_job_controls(
+                    instance TEXT, id TEXT, approval_id TEXT, cid TEXT, requested INTEGER DEFAULT 0,
+                    finished REAL, outcome TEXT, PRIMARY KEY(instance,id));
                 CREATE TABLE IF NOT EXISTS last_tool_calls(
                     instance TEXT PRIMARY KEY, id TEXT NOT NULL, project TEXT NOT NULL,
                     action TEXT NOT NULL, status TEXT NOT NULL, finished REAL NOT NULL);
@@ -68,6 +71,7 @@ class Store:
         with self.tx() as db:
             # A previous server could have exited during an invocation.
             db.execute("DELETE FROM active_tool_calls WHERE instance=?", (instance,))
+            db.execute("DELETE FROM local_job_controls WHERE instance=?", (instance,))
             db.execute("DELETE FROM current_links WHERE instance<>?", (instance,))
             for row in db.execute(
                 "SELECT * FROM approvals WHERE instance<>? AND status IN ('pending','approved')",
@@ -374,14 +378,65 @@ class Store:
         )
         return call_id
 
-    def finish_tool_call(self, instance, call_id, status):
+    def bind_local_job(self, instance, call_id, approval_id, cid):
+        with self.tx() as db:
+            db.execute("INSERT INTO local_job_controls(instance,id,approval_id,cid) VALUES (?,?,?,?)",
+                       (instance, call_id, approval_id, cid))
+
+    def requested_stops(self, instance):
+        with closing(sqlite3.connect(self.path)) as db:
+            return {row[0] for row in db.execute(
+                "SELECT id FROM local_job_controls WHERE instance=? AND requested=1 AND outcome IS NULL",
+                (instance,),
+            )}
+
+    def stop_call(self, instance, call_id):
+        if not isinstance(call_id, str) or len(call_id) != 32:
+            raise Problem("invalid_request", "Invalid call ID.")
+        with self.tx() as db:
+            # Keep completed acknowledgements briefly for concurrent native callers.
+            db.execute("DELETE FROM local_job_controls WHERE finished<?",
+                       (time.time() - 60,))
+            changed = db.execute(
+                "UPDATE local_job_controls SET requested=1 WHERE instance=? AND id=? AND outcome IS NULL",
+                (instance, call_id),
+            ).rowcount
+            if not changed:
+                raise Problem("not_found", "This call is no longer stoppable.")
+        deadline = time.monotonic() + 8
+        with closing(sqlite3.connect(self.path)) as db:
+            while time.monotonic() < deadline:
+                row = db.execute("SELECT outcome FROM local_job_controls WHERE instance=? AND id=?",
+                                 (instance, call_id)).fetchone()
+                if row is None or row[0] is not None:
+                    if row and row[0] == "interrupted":
+                        return {"id": call_id, "stopped": True, "status": "interrupted"}
+                    raise Problem("already_finished", "The job has already finished.")
+                time.sleep(.04)
+        raise Problem("stop_pending", "Stop requested; refresh to see the final state.")
+
+    def finish_tool_call(self, instance, call_id, status, *, background=False):
         with self.tx() as db:
             row = db.execute(
                 "SELECT project,action FROM active_tool_calls WHERE instance=? AND id=?",
                 (instance, call_id),
             ).fetchone()
             if row is not None:
+                if background:
+                    job = db.execute("SELECT approval_id,cid FROM local_job_controls WHERE instance=? AND id=?",
+                                     (instance, call_id)).fetchone()
+                    if job:
+                        if job["approval_id"] and status == "interrupted":
+                            # The earlier success receipt only returned a background job ID.
+                            db.execute("UPDATE approvals SET status=?,result=NULL WHERE id=? AND status='succeeded'",
+                                       (status, job["approval_id"]))
+                        self.event(db, job["approval_id"], job["cid"], row["project"], row["action"],
+                                   status, f"{row['action']} · {status}")
                 db.execute("DELETE FROM active_tool_calls WHERE instance=? AND id=?", (instance, call_id))
+                db.execute("DELETE FROM local_job_controls WHERE instance=? AND id=? AND requested=0",
+                           (instance, call_id))
+                db.execute("UPDATE local_job_controls SET outcome=?,finished=? WHERE instance=? AND id=?",
+                           (status, time.time(), instance, call_id))
                 db.execute(
                     "INSERT OR REPLACE INTO last_tool_calls VALUES (?,?,?,?,?,?)",
                     (instance, call_id, row["project"], row["action"], status, time.time()),
@@ -396,9 +451,12 @@ class Store:
                     {
                         "id": row["id"], "action": row["action"], "projectId": row["project"],
                         "startedAt": stamp(row["started"]),
+                        **({"stoppable": True} if row["stoppable"] else {}),
+                        **({"approvalId": row["approval_id"]} if row["approval_id"] else {}),
                     }
                     for row in db.execute(
-                        "SELECT * FROM active_tool_calls WHERE instance=? ORDER BY started DESC,id",
+                        "SELECT a.*, j.id IS NOT NULL AS stoppable, j.approval_id FROM active_tool_calls a "
+                        "LEFT JOIN local_job_controls j USING(instance,id) WHERE a.instance=? ORDER BY a.started DESC,a.id",
                         (instance,),
                     )
                 ],

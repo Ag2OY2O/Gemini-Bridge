@@ -1,4 +1,5 @@
 """Command approval metadata shared by the service and native host."""
+import os
 import re
 import shlex
 
@@ -11,7 +12,37 @@ HIGH_RISK = {
 }
 
 
+WINDOWS_HIGH_RISK = set("""
+pwsh powershell powershell_ise cmd del erase rd rmdir rm ri format diskpart reg regedit
+schtasks icacls cacls takeown iex invoke-expression invoke-command remove-item clear-content
+remove-itemproperty start-process saps start rundll32 regsvr32 wscript cscript mshta
+stop-computer restart-computer stop-process kill sp sc sc.exe bcdedit
+""".split())
+
+
+def windows_prefix(command):
+    # Only this literal subset of PowerShell has a shareable prefix. Quotes
+    # may group ordinary arguments, while backslashes remain path separators.
+    if any(not (ch.isalnum() or ch in "_./:\\-+=' \"\t") for ch in command):
+        return None
+    lexer = shlex.shlex(command, posix=True)
+    lexer.whitespace_split = True
+    lexer.escape = ""
+    try:
+        words = list(lexer)
+    except ValueError:
+        return None
+    if not words or not PREFIX.fullmatch(words[0]) or not command.lstrip().startswith(words[0]):
+        return None
+    name = words[0].lower().removesuffix(".exe")
+    if name in WINDOWS_HIGH_RISK | HIGH_RISK or (name == "git" and "push" in words[1:]):
+        return None
+    return words[0]
+
+
 def command_prefix(command):
+    if os.name == "nt":
+        return windows_prefix(command)
     if any(char in SHELL_SYNTAX or (ord(char) < 32 and char != "\t") for char in command):
         return None
     try:

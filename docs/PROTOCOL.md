@@ -90,7 +90,7 @@
 > - 核心未安装任何插件时，`plugins` 为空数组 `[]`，每条策略的 `policy.plugins` 为 `{}`；前端自动不显示任何 Godot 或其他插件专属开关。
 > - `service.origin`、`service.version`、`service.port` 为可选信息字段，未启动或离线时可省略或为 `null`。
 
-- `activeCalls` 为正在执行的 MCP 工具，按开始时间从新到旧。每项为 `{id,action,projectId,startedAt}`。
+- `activeCalls` 为正在执行的 MCP 工具，按开始时间从新到旧。每项为 `{id,action,projectId,startedAt,stoppable?,approvalId?}`；当该调用为可由本机立即中断的执行（如 `run_command` / `run_task`）时设置 `stoppable: true`。通过审批启动的作业带上对应的 `approvalId`，审批卡用它匹配停止目标。后台作业直到退出才移出列表。
 - `lastToolCall` 为最近结束的 MCP 工具调用，形如 `{id,action,projectId,status,createdAt}`，`createdAt` 为结束时间。一次调用从执行中转为最近调用时沿用同一个 ID。等待审批、未执行的拒绝、审批状态查询与撤销、控制台保存权限均不计为工具执行。离线时是 `[]` 和 `null`；旧宿主可能省略字段。
 
 ### 2.2 `policy.save`
@@ -161,6 +161,11 @@
 请求：`{ "v": 1, "op": "activity.list", "cursor": null }`
 
 响应 `data`：`{ "items": [...], "nextCursor": "<string|null>" }`
+
+### 2.6 `calls.stop`
+请求：`{ "v": 1, "op": "calls.stop", "id": "<activeCall.id>" }`
+- 仅经由本机 Native Messaging 控制面触发，用于用户在 Gemini 网页点击停止无响应时，直接从灵动岛一键终止正在本机执行的命令（及其整棵子进程树）。
+- 响应 `data`：`{ "id": "<activeCall.id>", "stopped": true, "status": "interrupted" }`；若调用已结束则返回 `already_finished` 或 `not_found`。
 
 ---
 

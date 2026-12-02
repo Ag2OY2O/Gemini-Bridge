@@ -5,14 +5,13 @@ import json
 import os
 import re
 import secrets
-import select
+import queue
 import shutil
 import signal
 import socket
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 
 from . import __version__
@@ -60,10 +59,12 @@ def edit_projects(directory, args):
     registry = config(directory)
     projects = registry["projects"]
     if args.command == "add":
-        root = args.path.expanduser().resolve(strict=True)
-        guard, protected = build_path_guard(Path("/"), directory)
-        guard(str(root))
-        if (not root.is_dir() or Path.home().is_relative_to(root)
+        guard, protected = build_path_guard(None if os.name == "nt" else Path("/"), directory)
+        if os.name == "nt":
+            from .platform_files import validate_windows_path
+            validate_windows_path(args.path)
+        root = guard(str(args.path.expanduser().absolute()))
+        if (root == Path(root.anchor) or not root.is_dir() or Path.home().is_relative_to(root)
             or any(path.is_relative_to(root) for path in protected)):
             raise ValueError("Register a specific project directory outside protected paths.")
         name = args.name or re.sub(r"[^a-zA-Z0-9_-]+", "-", root.name).strip("-") or "project"
@@ -102,25 +103,28 @@ def quick_tunnel(port):
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     ) as proc:
         try:
-            text = b""
-            deadline = time.monotonic() + 45
-            while time.monotonic() < deadline:
-                if not select.select([proc.stdout], [], [], max(0, deadline - time.monotonic()))[0]:
-                    break
-                line = os.read(proc.stdout.fileno(), 4096)
-                if not line:
-                    break
-                text = (text + line)[-16384:]
-                if TUNNEL_URL.search(text):
-                    break
-            if not (match := TUNNEL_URL.search(text)):
-                raise ValueError("cloudflared did not provide a Quick Tunnel URL. " + text[-500:].decode(errors="replace"))
+            result = queue.Queue(maxsize=1)
             def drain():
-                while proc.stdout.read(4096):
-                    pass
+                tail = b""
+                reported = False
+                while chunk := proc.stdout.read1(4096):
+                    if not reported:
+                        tail = (tail + chunk)[-16384:]
+                        match = TUNNEL_URL.search(tail)
+                        if match:
+                            result.put((match.group().decode(), None))
+                            reported = True
+                if not reported:
+                    result.put((None, tail[-500:].decode(errors="replace")))
 
             threading.Thread(target=drain, daemon=True).start()
-            yield match.group().decode(), proc
+            try:
+                url, error = result.get(timeout=45)
+            except queue.Empty:
+                raise ValueError("Timed out waiting for the Quick Tunnel URL.") from None
+            if error is not None:
+                raise ValueError("cloudflared did not provide a Quick Tunnel URL. " + error)
+            yield url, proc
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -138,7 +142,8 @@ def run(directory, args):
     with state_lock(directory), socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         if not (directory / "projects.json").exists():
             init(directory)
-        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        option = socket.SO_EXCLUSIVEADDRUSE if os.name == "nt" else socket.SO_REUSEADDR
+        listener.setsockopt(socket.SOL_SOCKET, option, 1)
         listener.bind(("127.0.0.1", port))
         listener.listen(128)
         tunnel = quick_tunnel(port) if args.command == "tunnel" else contextlib.nullcontext((
@@ -206,6 +211,10 @@ def main(argv=None):
         serve.add_argument("--enable-power", action="store_true", help="Enable the optional Linux logind tools")
         if name == "serve":
             serve.add_argument("--origin", help="Public HTTPS origin when using your own reverse proxy")
+    argv = list(sys.argv[1:] if argv is None else argv)
+    # Older installations issued 32-character base64url codes, including leading hyphens.
+    if len(argv) == 2 and argv[0] == "approve" and re.fullmatch(r"-[A-Za-z0-9_-]{31}", argv[1]):
+        argv.insert(1, "--")
     args = parser.parse_args(argv)
     directory = state_dir()
     os.umask(0o077)

@@ -83,3 +83,5 @@ export async function listApprovals() {
 export const decideApproval = (id, decision) => request("approvals.decide", { id, decision });
 
 export const listActivity = (cursor = null) => request("activity.list", { cursor });
+
+export const stopCall = (id) => request("calls.stop", { id });

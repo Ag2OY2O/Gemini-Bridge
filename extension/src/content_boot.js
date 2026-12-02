@@ -101,6 +101,7 @@
     listApprovals: () => sendOp("approvals.list"),
     decideApproval: (id, decision) => sendOp("approvals.decide", { id, decision }),
     listActivity: (cursor = null) => sendOp("activity.list", { cursor }),
+    stopCall: (id) => sendOp("calls.stop", { id }),
     openSidebar: () => sendOp("sidebar.open").catch(() => ({ opened: false })),
     getSkipWebConsent: () => storageGet(SKIP_KEY),
     setSkipWebConsent: (value) => storageSet(SKIP_KEY, value),

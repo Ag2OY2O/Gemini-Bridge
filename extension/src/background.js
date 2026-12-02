@@ -7,6 +7,7 @@ import {
   listActivity,
   listApprovals,
   saveProjectPolicy,
+  stopCall,
 } from "./api.js";
 
 const ext = globalThis.browser ?? globalThis.chrome;
@@ -42,6 +43,8 @@ async function handleOperation(message, sender) {
       return decideApproval(message.id, message.decision);
     case "activity.list":
       return listActivity(message.cursor ?? null);
+    case "calls.stop":
+      return stopCall(message.id);
     case "sidebar.open":
       if (ext?.sidebarAction?.open) {
         await ext.sidebarAction.open();

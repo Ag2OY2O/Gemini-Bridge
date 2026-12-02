@@ -1,5 +1,4 @@
 """Owner configuration and service state live outside the source tree."""
-import fcntl
 import json
 import os
 import sys
@@ -15,6 +14,8 @@ def state_dir():
     value = os.environ.get("GEMINI_BRIDGE_STATE_DIR")
     if value:
         return Path(value).expanduser().resolve()
+    if os.name == "nt":
+        return Path(os.environ["LOCALAPPDATA"]) / "GeminiBridge"
     if sys.platform == "darwin":
         return Path.home() / "Library/Application Support/Gemini Bridge"
     return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "gemini-bridge"
@@ -45,9 +46,17 @@ def state_lock(directory):
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (directory / "bridge.lock").open("a") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise ValueError("This instance is in use. Stop the running Gemini Bridge service first.") from None
+            if os.name == "nt":
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if os.name != "nt" and not isinstance(exc, BlockingIOError):
+                raise
+            raise ValueError("Cannot acquire the instance lock. Stop the running Gemini Bridge service first.") from exc
         yield
 
 

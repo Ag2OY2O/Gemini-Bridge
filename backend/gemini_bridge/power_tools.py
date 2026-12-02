@@ -163,7 +163,7 @@ def add_power_tools(mcp, queue=None, grant=lambda: (None, None)):
         """Put the connected owner's PC into standby (suspend to RAM) after a fixed 60-second cancellable countdown. Only for an explicit user request, subject to client approval and OS policy. Not hibernation or shutdown."""
         return await asyncio.to_thread(queue.request, "suspend", *grant())
 
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False))
     async def power_status(project: str | None = None) -> dict:
         """Read shutdown/suspend availability and the current/last Gemini Bridge request, ID and remaining seconds. Does not schedule any power action."""
         return await asyncio.to_thread(queue.status, grant()[0])

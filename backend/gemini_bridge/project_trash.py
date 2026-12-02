@@ -44,10 +44,15 @@ def gio_trash(path, parent):
         raise RuntimeError("Desktop Trash refused the file; no permanent-delete fallback. " + res.stderr.strip()[:400])
 
 
+def windows_trash(path, parent):
+    from .windows_recycle import recycle
+    recycle(path)
+
+
 class ProjectTrash:
     def __init__(self, projects, trash=None):
         self.projects = projects
-        self.trash = trash or (mac_trash if sys.platform == "darwin" else gio_trash)
+        self.trash = trash or {"win32": windows_trash, "darwin": mac_trash}.get(sys.platform, gio_trash)
         self.pending = {}
         self.lock = threading.Lock()
 
@@ -69,7 +74,8 @@ class ProjectTrash:
             elif token:
                 raise ValueError("Only pass confirmation_token for the trash action.")
             digest = hashlib.file_digest(f, "sha256").hexdigest()
-            if signature(os.stat(path.name,dir_fd=parent,follow_symlinks=False)) != sig:
+            current = path.lstat() if parent is None else os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+            if signature(current) != sig:
                 raise ValueError("File changed during inspection; request a new preview.")
             info = {"path": str(path), "bytes": sig[2], "sha256": digest}
             if mode == "preview":

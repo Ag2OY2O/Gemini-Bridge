@@ -374,7 +374,7 @@ def add_godot_tools(
 ) -> GodotRunner:
     """Register dedicated Godot runner and X11 window screenshot tools."""
     get_path, _ = build_path_guard(root, bridge_dir)
-    read_only = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
+    read_only = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
     mutating = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
     def save_screenshot(data, path, overwrite, fmt):
         return _save_screenshot(output, data, path, overwrite, fmt)
@@ -538,7 +538,7 @@ def add_godot_tools(
         await asyncio.to_thread(session.join_readers, 1.0)
         return session.snapshot()
 
-    @mcp.tool(annotations=read_only)
+    @mcp.tool(annotations=mutating)
     async def capture_screenshot(
         session_id: str,
         format: Literal["webp", "jpeg", "png"] = "webp",

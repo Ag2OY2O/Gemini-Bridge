@@ -22,6 +22,9 @@ from pydantic import Field
 from starlette.responses import JSONResponse, PlainTextResponse, StreamingResponse
 
 
+from .platform_files import check_reparse, open_read, pin_parents, set_file_mode, validate_windows_path, windows_move
+
+
 path_bindings = contextvars.ContextVar("bridge_path_bindings", default=None)
 before_publish = contextvars.ContextVar("bridge_before_publish", default=None)
 
@@ -29,11 +32,12 @@ READ_SIZE = 64 * 1024
 MAX_READ_BYTES = 1024 * 1024
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024
-LEAF_FLAGS = os.O_NOFOLLOW | os.O_NONBLOCK
-_LIBC = ctypes.CDLL(None, use_errno=True)
+_LIBC = None if os.name == "nt" else ctypes.CDLL(None, use_errno=True)
 
 
 def rename_without_overwriting(source, target):
+    if os.name == "nt":
+        return windows_move(source, target, False)
     if sys.platform == "darwin":
         rename = _LIBC.renamex_np
         rename.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
@@ -72,6 +76,8 @@ def commit_temp_file(temp_path: str, target: Path, exists: bool, overwrite: bool
     check = before_publish.get()
     if check is not None:
         check(target)
+    if os.name == "nt":
+        return windows_move(temp_path, target, exists or overwrite)
     if exists or overwrite:
         os.replace(temp_path, target)
     else:
@@ -80,12 +86,17 @@ def commit_temp_file(temp_path: str, target: Path, exists: bool, overwrite: bool
 
 def write_bytes_atomic(target: Path, data: bytes, overwrite: bool = False) -> int:
     """Atomically write bytes to target using prepare_write_target and commit_temp_file."""
+    with pin_parents(target):
+        return _write_bytes(target, data, overwrite)
+
+
+def _write_bytes(target, data, overwrite):
     exists, mode = prepare_write_target(target, overwrite)
     fd, name = tempfile.mkstemp(prefix=".gemini-write-", dir=target.parent)
     try:
         with os.fdopen(fd, "wb") as output:
             output.write(data)
-            os.fchmod(output.fileno(), mode)
+            set_file_mode(output.fileno(), mode)
         commit_temp_file(name, target, exists, overwrite)
     finally:
         Path(name).unlink(missing_ok=True)
@@ -95,22 +106,38 @@ def write_bytes_atomic(target: Path, data: bytes, overwrite: bool = False) -> in
 def build_path_guard(root: Path, bridge_dir: Path):
     """Build a path resolver enforcing root and protected-path boundaries."""
     home = Path.home()
-    blocked = tuple(p.resolve() for p in (
-        Path("/proc"), Path("/sys"), Path("/dev"), Path("/run"), Path("/etc"),
-        Path("/private/etc"), bridge_dir, Path(__file__).parent,
-        home / ".ssh", home / ".gnupg", home / ".mozilla", home / ".config",
-        home / ".local/share/keyrings", home / "Library",
-    ))
+    sensitive = [bridge_dir, Path(__file__).parent, home / ".ssh", home / ".gnupg", home / ".config"]
+    if os.name == "nt":
+        if root == Path("/"):
+            root = None
+        sensitive.append(home / "AppData")
+        protected_vars = ("SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "LOCALAPPDATA", "APPDATA")
+        sensitive.extend(Path(os.environ[k]) for k in protected_vars if os.environ.get(k))
+    else:
+        sensitive.extend(Path(path) for path in ("/proc", "/sys", "/dev", "/run", "/etc", "/private/etc"))
+        sensitive.extend((home / ".mozilla", home / ".local/share/keyrings", home / "Library"))
+    blocked = tuple(path.resolve() for path in sensitive)
 
     def get_path(value: str) -> Path:
+        if os.name == "nt":
+            validate_windows_path(value)
         source = Path(value).expanduser()
         if not source.is_absolute():
-            source = (home if root == Path("/") else root) / source
+            source = (home if root is None or root == Path("/") else root) / source
+        if os.name == "nt":
+            import win32file
+            if win32file.GetDriveType(source.anchor) == 4:
+                raise PermissionError("Network drives are outside the local project boundary.")
+            check_reparse(source)
         p = source.resolve()
+        if os.name == "nt":
+            validate_windows_path(p)
+            if len(p.parts) > 1 and p.parts[1].casefold() in {"$recycle.bin", "system volume information"}:
+                raise PermissionError("This is a protected Windows directory.")
         bindings = path_bindings.get()
         if bindings is not None and bindings.setdefault(source, p) != p:
             raise PermissionError("A validated path changed during this operation.")
-        if not p.is_relative_to(root) or any(p.is_relative_to(x) for x in blocked):
+        if (root is not None and not p.is_relative_to(root)) or any(p.is_relative_to(x) for x in blocked):
             raise PermissionError("This path is outside the allowed filesystem.")
         return p
 
@@ -138,7 +165,7 @@ def image_format(data: bytes) -> str:
 def image_result(path: Path, max_bytes: int) -> list:
     if not stat.S_ISREG(path.stat().st_mode):
         raise ValueError("Only regular images may be read.")
-    fd = os.open(path, os.O_RDONLY | LEAF_FLAGS)
+    fd = open_read(path)
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode):
@@ -168,13 +195,13 @@ def add_file_tools(
     get_path, blocked = build_path_guard(root, bridge_dir)
     if projects is not None:
         get_path = projects.file_path
-    read_only = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
+    read_only = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
     mutating = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
 
     @mcp.tool(annotations=read_only)
     def file_access_scope(project: str | None = None, worktree: str | None = None) -> dict:
         """Start here: get the current checkout, branch, dirty paths, instruction files and registered tasks. No args selects the owner's default project. worktree is an absolute linked checkout path."""
-        default_path = projects.select()[2] if projects else (home if root == Path("/") else root)
+        default_path = projects.select()[2] if projects else (home if root is None or root == Path("/") else root)
         result = {"filesystem_root": str(default_path), "file_tools_relative_to": str(default_path),
                   "tools": "Files, project editing, registered tasks, and Git. Use read_image to view project images."}
         if projects is not None:
@@ -201,7 +228,7 @@ def add_file_tools(
     ) -> dict:
         """List local files and directories, including dotfiles. Use next_offset to page."""
         folder = get_path(path)
-        with os.scandir(folder) as entries:
+        with pin_parents(folder, include_leaf=True), os.scandir(folder) as entries:
             page = sorted(entries, key=lambda entry: entry.name)[offset:offset + limit + 1]
         listing = []
         for entry in page[:limit]:
@@ -224,7 +251,7 @@ def add_file_tools(
         p = get_path(path)
         if not stat.S_ISREG(p.stat().st_mode):
             raise ValueError("Only regular files may be read.")
-        fd = os.open(p, os.O_RDONLY | LEAF_FLAGS)
+        fd = open_read(p)
         with os.fdopen(fd, "rb") as file:
             if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
                 raise ValueError("Only regular files may be read.")
@@ -335,7 +362,8 @@ def add_file_tools(
     def create_directory(path: str) -> str:
         """Create a single local directory; its parent must already exist."""
         folder = get_path(path)
-        folder.mkdir(mode=0o700)
+        with pin_parents(folder):
+            folder.mkdir(mode=0o700)
         return str(folder)
 
     @mcp.tool(annotations=mutating)
@@ -387,6 +415,10 @@ def make_upload_handler(consume_upload_ticket, max_upload_bytes: int = MAX_UPLOA
             return PlainTextResponse(str(exc), status_code=400, headers=no_store)
 
         content_type = request.headers.get("content-type", "").lower()
+        with pin_parents(target):
+            return await receive(request, info, target, overwrite, mode, content_type)
+
+    async def receive(request, info, target, overwrite, mode, content_type):
         fd, temp_name = tempfile.mkstemp(prefix=".gemini-upload-", dir=target.parent)
         total = 0
         form = None
@@ -408,7 +440,7 @@ def make_upload_handler(consume_upload_ticket, max_upload_bytes: int = MAX_UPLOA
                         if total > max_upload_bytes:
                             raise _PayloadTooLarge()
                         output.write(chunk)
-                os.fchmod(output.fileno(), mode)
+                set_file_mode(output.fileno(), mode)
 
             if authorize:
                 authorize(info)
@@ -449,7 +481,7 @@ def make_download_handler(consume_download_ticket, *, get_path=Path, authorize=N
             if authorize:
                 authorize(info)
             target = ticket_path(info["path"], get_path)
-            fd = os.open(target, os.O_RDONLY | LEAF_FLAGS)
+            fd = open_read(target)
         except FileNotFoundError:
             return PlainTextResponse("File no longer exists.", status_code=404, headers=no_store)
         except PermissionError:

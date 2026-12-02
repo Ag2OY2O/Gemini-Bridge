@@ -30,6 +30,8 @@ def install(directory, chrome_ids):
     if invalid:
         raise ValueError("Native host paths must not contain a newline.")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name == "nt":
+        return install_windows(directory, chrome_ids)
     script = (
         '#!/bin/sh\n'
         f'export GEMINI_BRIDGE_STATE_DIR={shlex.quote(str(directory))}\n'
@@ -53,3 +55,37 @@ def install(directory, chrome_ids):
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         write_json(path, common | allowed)
         print(path)
+
+
+WINDOWS_BROWSERS = {
+    "Mozilla": "firefox",
+    r"Google\Chrome": "chromium",
+    r"Microsoft\Edge": "chromium",
+    r"BraveSoftware\Brave-Browser": "chromium",
+    "Chromium": "chromium",
+}
+
+
+def install_windows(directory, chrome_ids):
+    import winreg
+
+    launcher = directory / "native-host.cmd"
+    python = sys.executable.replace("%", "%%")
+    launcher.write_bytes((
+        "@echo off\r\n@chcp 65001 >nul\r\nsetlocal DisableDelayedExpansion\r\n"
+        'set "GEMINI_BRIDGE_STATE_DIR=%~dp0."\r\n'
+        f'"{python}" -I -m gemini_bridge.native_host\r\n'
+    ).encode("utf-8"))
+    common = dict(name=HOST, description="Gemini Bridge local approvals", type="stdio", path=str(launcher))
+    for vendor, family in WINDOWS_BROWSERS.items():
+        allowed = {"allowed_extensions": [FIREFOX_ID]}
+        if family == "chromium":
+            if not chrome_ids:
+                continue
+            allowed = {"allowed_origins": [f"chrome-extension://{key}/" for key in sorted(set(chrome_ids))]}
+        manifest = directory / f"{family}-host.json"
+        write_json(manifest, common | allowed)
+        key = rf"Software\{vendor}\NativeMessagingHosts\{HOST}"
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_SET_VALUE | winreg.KEY_WOW64_32KEY) as handle:
+            winreg.SetValueEx(handle, "", 0, winreg.REG_SZ, str(manifest))
+        print(key)

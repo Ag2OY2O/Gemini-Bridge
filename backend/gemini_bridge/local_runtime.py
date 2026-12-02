@@ -13,6 +13,9 @@ from pathlib import Path
 
 
 def desktop_env():
+    if os.name == "nt":
+        from .windows_jobs import environment
+        return environment()
     # Choose what a child needs, rather than trying to enumerate service secrets.
     env = {k: os.environ[k] for k in ("HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE",
            "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "PULSE_SERVER") if k in os.environ}
@@ -30,7 +33,16 @@ def reap_dead_dirs(base):
             pid = folder.name.split("-", 2)[1]
             if pid.isdecimal():
                 try:
-                    os.kill(int(pid), 0)
+                    if os.name == "nt":
+                        import win32api
+                        import pywintypes
+                        try:
+                            win32api.OpenProcess(0x1000, False, int(pid)).Close()
+                        except pywintypes.error as exc:
+                            if exc.winerror == 87:
+                                raise ProcessLookupError from exc
+                    else:
+                        os.kill(int(pid), 0)
                 except ProcessLookupError:
                     shutil.rmtree(folder, ignore_errors=True)
                 except PermissionError:
@@ -49,6 +61,10 @@ def signal_session(proc, sig):
 
 def stop_session(proc):
     """Gate children (notably GNU timeout) may create their own process groups in the session."""
+    if os.name == "nt":
+        proc.windows_job.Close()
+        proc.wait(timeout=5)
+        return
     if proc.poll() is not None:
         return
     signal_session(proc, signal.SIGTERM)
@@ -81,6 +97,8 @@ class LocalRun:
             raise
 
     def _start_display(self):
+        if not sys.platform.startswith("linux"):
+            raise ValueError("Private game recording requires Linux.")
         # Let Xvfb allocate its display atomically. A wildcard *record* lets Xlib
         # find this random cookie before the display number is known. The file is private.
         auth = self.dir / "Xauthority"

@@ -1,14 +1,12 @@
 # Gemini Bridge
 
-> A bridge solution designed for Gemini that uses MCP to remotely access your PC's file system or execute scripts.
+让 Gemini 网页在你的 **Linux 或 Windows** 电脑上读项目、改文件和运行命令。你可以在对话中查看改动、批准一次，或停止正在运行的本机命令。
 
-将本机 MCP 权限治理、逐次操作审批与活动审计，无痕融入 **Gemini 网页端** 的轻量开源控制台。
+## 复制给本机 Agent 安装
 
-> 面向所有希望安全连接本机项目目录的 Gemini 网页用户：核心保持通用轻量（文件读写、补丁修改、多模态看图 `read_image`、搜索、回收站安全删除、Git、预设任务与可控命令行执行），领域工具（如本机 Web 预览与截图、Godot 游戏引擎试玩与诊断）以独立可选插件方式按需安装。
->
-> **平台支持**：当前已完整支持 **Linux**（实机验证）并兼容 **macOS**；**Windows** 适配已在后续计划中。
+> 请帮我安装 https://github.com/Sword-New-New/Gemini-Bridge 的最新正式版。先看 Releases，确认我的操作系统和日常浏览器，再按对应版本的说明安装扩展和本机助手。让我选择一个测试目录，带我完成 Gemini 配对。把测试项目的读取设为允许、写入设为每次询问。最后用一个新文件验证：批准前文件不存在，点「允许一次」后才能读回预期内容。登录和授权确认由我自己完成。
 
----
+首版支持 Linux 和 Windows。网页预览可选安装，Godot 试玩与录制在 Linux 上验证。网页截图可保存并返回诊断信息；实测中 Gemini 网页有时无法识别 MCP 返回的图片内容，此时可以把保存的图片直接附到对话。
 
 ## 核心特性
 
@@ -40,23 +38,27 @@
 ├── plugins/
 │   ├── web/            # 可选插件包：本机回环 Web 预览、交互、截图与报错诊断（按需安装）
 │   └── godot/          # 可选插件包：Godot 试玩、录屏与运行时诊断（按需安装）
-├── scripts/            # Linux / macOS 一键安装脚本
+├── scripts/            # Linux / Windows 安装脚本
 └── docs/
     └── PROTOCOL.md     # 前后端 Native Messaging v1 与插件扩展契约
 ```
 
 ---
 
-## 3 分钟快速上手
+## 手动安装
 
-### 0. 获取源码
+### 0. 获取本机助手
+
+需要 Python 3.11 或更新版本。在 [Releases](https://github.com/Sword-New-New/Gemini-Bridge/releases) 下载同一版本的源码包和浏览器附件，解压源码包后进入含有 `scripts` 的目录。参与开发也可克隆仓库：
 
 ```bash
 git clone https://github.com/Sword-New-New/Gemini-Bridge.git
 cd Gemini-Bridge
 ```
 
-### 1. 构建并安装浏览器扩展
+### 1. 安装浏览器扩展
+
+Chromium 用户把发布页的 `gemini-bridge-chromium.zip` 解压到固定目录，按下面的步骤加载它。用源码自行构建时才需要 Node.js：
 
 ```bash
 node extension/build.mjs
@@ -66,13 +68,21 @@ node extension/build.mjs
 
 - **Chrome / Edge / Brave**：
   1. 打开 `chrome://extensions`（或 `edge://extensions`），开启右上角「开发者模式」；
-  2. 点击「加载已解压的扩展程序」，选择 `dist/chromium/`；
+  2. 点击「加载已解压的扩展程序」，选择刚解压的目录（自行构建时选 `dist/chromium/`）；
   3. 记下扩展卡片上的 **扩展 ID**，下一步注册本机通信时会用到。
 - **Firefox**：
   - 开发体验：运行 `web-ext run --source-dir dist/firefox --start-url https://gemini.google.com/app`；
-  - 日常永久安装：通过 Mozilla AMO 免费开发者账号执行 `web-ext sign --channel=unlisted --source-dir dist/firefox` 获取自用 `.xpi` 签名包后拖入 Firefox 安装。
+  - 日常安装：发布页提供 Mozilla 签名的开源版 `.xpi` 后，将它拖入 Firefox 并确认添加。签名前可用临时加载试用；普通扩展 ZIP 供构建和验证使用。
 
 ### 2. 安装本机服务并注册浏览器
+
+Windows 请在日常登录的普通用户 PowerShell 中执行，确保 Edge 或 Firefox 能读取同一用户的配置。Firefox 可省略 `-ChromeId`，需要网页截图时追加 `-Web`。
+
+```powershell
+pwsh -ExecutionPolicy Bypass -File .\scripts\install.ps1 -ChromeId <扩展ID>
+```
+
+安装结束后新开一个终端。Linux 使用以下命令：
 
 ```bash
 # Firefox（或通用安装）
@@ -97,6 +107,8 @@ gemini-bridge add /path/to/your-project
 # 一键同时启动本机服务与免费 Cloudflare HTTPS 隧道（需本机安装 cloudflared）
 gemini-bridge tunnel
 ```
+
+Windows 登记项目时可用 `gemini-bridge add "D:\我的项目"`。临时隧道重启后地址可能变化，需要在 Gemini 重新连接。
 
 将终端打印的 `/mcp` HTTPS 地址填入 Gemini 网页端的 MCP 连接配置，首次配对时按提示在终端执行一次 `gemini-bridge approve <配对码>` 完成本机确认；刷新 Gemini 页面后浮岛控制条自动亮绿灯即可使用。
 

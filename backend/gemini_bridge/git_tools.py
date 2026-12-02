@@ -1,6 +1,5 @@
 import asyncio
 import os
-import shutil
 import subprocess
 from pathlib import Path
 from typing import Annotated, Literal
@@ -9,6 +8,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from .files import build_path_guard
+from .project_registry import require_git
 
 
 MAX_GIT_OUTPUT_CHARS = 32000
@@ -67,19 +67,6 @@ _BLOCKED_FLAG_PREFIXES = (
     "--gui",
     "-C",
 )
-
-
-def _resolve_git_bin() -> str:
-    configured = os.environ.get("GEMINI_GIT_BIN")
-    if configured:
-        return configured
-    for candidate in (Path.home() / "bin/git", Path("/usr/bin/git")):
-        if candidate.is_file():
-            return str(candidate)
-    found = shutil.which("git")
-    if found:
-        return found
-    raise FileNotFoundError("git binary not found.")
 
 
 def _build_git_env() -> dict[str, str]:
@@ -153,10 +140,10 @@ def _run_git_sync(
         }
 
 
-def add_git_tools(mcp, root: Path, bridge_dir: Path) -> None:
+def add_git_tools(mcp, root: Path, bridge_dir: Path, projects) -> None:
     """Register safe read-only and user-approved mutating Git tools."""
-    get_path, blocked = build_path_guard(root, bridge_dir)
-    read_only = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
+    _, blocked = build_path_guard(root, bridge_dir)
+    read_only = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
     mutating = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=True)
 
     @mcp.tool(annotations=read_only)
@@ -180,8 +167,8 @@ def add_git_tools(mcp, root: Path, bridge_dir: Path) -> None:
         timeout_seconds: Annotated[float, Field(ge=1.0, le=60.0)] = 15.0,
         max_output_chars: Annotated[int, Field(ge=500, le=MAX_GIT_OUTPUT_CHARS)] = 16000,
     ) -> dict:
-        """Run read-only Git inspection commands (status, log, diff, show, branches, remotes, etc.) on a local repository."""
-        repo_dir = get_path(repo_path)
+        """Run read-only Git inspection commands (status, log, diff, show, branches, remotes, etc.) on a local repository. Relative repo_path starts in the default project checkout."""
+        repo_dir = projects.file_path(repo_path)
         if not repo_dir.is_dir():
             raise FileNotFoundError(f"Repository directory does not exist: {repo_dir}")
         _validate_args(args, blocked)
@@ -189,7 +176,7 @@ def add_git_tools(mcp, root: Path, bridge_dir: Path) -> None:
         # Keep branches/remotes/tags/stash_list strictly read-only by ignoring extra mutating flags unless simple refs/format
         if action in ("branches", "remotes", "tags", "stash_list") and args:
             raise ValueError(f"Action {action!r} does not accept extra args.")
-        git_bin = _resolve_git_bin()
+        git_bin = require_git()
         return await asyncio.to_thread(
             _run_git_sync, git_bin, repo_dir, [*base_args, *args], timeout_seconds, max_output_chars
         )
@@ -221,14 +208,14 @@ def add_git_tools(mcp, root: Path, bridge_dir: Path) -> None:
         timeout_seconds: Annotated[float, Field(ge=1.0, le=180.0)] = 60.0,
         max_output_chars: Annotated[int, Field(ge=500, le=MAX_GIT_OUTPUT_CHARS)] = 16000,
     ) -> dict:
-        """Run a state-changing or network Git command (fetch, pull, push, switch, checkout, commit, merge, etc.) on a local repository. Never passes through a shell."""
+        """Run a state-changing or network Git command (fetch, pull, push, switch, checkout, commit, merge, etc.) on a local repository. Relative repo_path starts in the default project checkout. Never passes through a shell."""
         if subcommand not in _EXEC_SUBCOMMANDS:
             raise ValueError(f"Unsupported git subcommand: {subcommand}")
-        repo_dir = get_path(repo_path)
+        repo_dir = projects.file_path(repo_path)
         if not repo_dir.is_dir():
             raise FileNotFoundError(f"Repository directory does not exist: {repo_dir}")
         _validate_args(args, blocked)
-        git_bin = _resolve_git_bin()
+        git_bin = require_git()
         return await asyncio.to_thread(
             _run_git_sync, git_bin, repo_dir, [subcommand, *args], timeout_seconds, max_output_chars
         )
