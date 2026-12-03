@@ -1,15 +1,27 @@
 // Gemini Bridge 侧栏主控逻辑（Firefox sidebar_action 与 Chrome/Edge sidePanel 通用）
 
 import {
-  IS_EXTENSION,
+  IS_DESKTOP,
+  IS_LIVE,
+  approveLink,
+  copyDesktopText,
   decideApproval,
   getDashboard,
+  getDesktopInfo,
   getPreviewScenario,
   getPreviewScenarios,
   listActivity,
   listApprovals,
+  openSkillFolder,
+  pickFolderAndAdd,
+  restartDesktopService,
+  rotateSecretUrl,
   saveProjectPolicy,
+  setAlwaysOnTop,
   setPreviewScenario,
+  startDesktopService,
+  stopCall,
+  stopDesktopService,
 } from "./client.js";
 import {
   formatRemaining,
@@ -59,6 +71,19 @@ const state = {
   policySaveState: "idle",
   policySaveMessage: "",
   policySaveCode: null,
+
+  desktopInfo: null,
+  alwaysOnTop: false,
+  desktopFormInitialized: false,
+  desktopFormDirty: false,
+  desktopForm: {
+    mode: "tunnel",
+    authMode: "oauth",
+    origin: "",
+    tunnelToken: "",
+    port: "",
+  },
+  desktopServiceBusy: false,
 };
 
 let pollTimer = null;
@@ -693,8 +718,178 @@ function focusCheckedRadio(key) {
   checked?.focus();
 }
 
+const LIFECYCLE_LABELS = {
+  stopped: "已停止",
+  starting: "启动中…",
+  running: "运行中",
+  stopping: "停止中…",
+  error: "启动失败",
+};
+
+function syncDesktopFormFromInfo(info, force = false) {
+  if (!info?.prefs) return;
+  if (state.desktopFormInitialized && state.desktopFormDirty && !force) return;
+  state.desktopForm = {
+    mode: info.prefs.mode === "serve" ? "serve" : "tunnel",
+    authMode: info.prefs.authMode === "secret-url" ? "secret-url" : "oauth",
+    origin: info.prefs.origin || "",
+    tunnelToken: info.prefs.tunnelToken || "",
+    port: info.prefs.port ? String(info.prefs.port) : "",
+  };
+  state.desktopFormInitialized = true;
+  state.desktopFormDirty = false;
+  const originEl = $("desktop-origin-input");
+  const tokenEl = $("desktop-token-input");
+  const portEl = $("desktop-port-input");
+  if (originEl && document.activeElement !== originEl) originEl.value = state.desktopForm.origin;
+  if (tokenEl && document.activeElement !== tokenEl) tokenEl.value = state.desktopForm.tunnelToken;
+  if (portEl && document.activeElement !== portEl) portEl.value = state.desktopForm.port;
+}
+
+function readDesktopFormConfig() {
+  const origin = ($("desktop-origin-input")?.value ?? state.desktopForm.origin ?? "").trim();
+  const tunnelToken = ($("desktop-token-input")?.value ?? state.desktopForm.tunnelToken ?? "").trim();
+  const portText = ($("desktop-port-input")?.value ?? state.desktopForm.port ?? "").trim();
+  const portNum = portText ? Number.parseInt(portText, 10) : null;
+  return {
+    mode: state.desktopForm.mode,
+    authMode: state.desktopForm.authMode,
+    origin,
+    tunnelToken,
+    port: Number.isFinite(portNum) ? portNum : null,
+  };
+}
+
+function renderDesktopBar() {
+  const bar = $("desktop-bar");
+  const pinBtn = $("pin-toggle");
+  if (!bar) return;
+  if (!IS_DESKTOP) {
+    bar.hidden = true;
+    if (pinBtn) pinBtn.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  if (pinBtn) {
+    pinBtn.hidden = false;
+    pinBtn.setAttribute("aria-pressed", String(Boolean(state.alwaysOnTop)));
+    pinBtn.title = state.alwaysOnTop ? "取消窗口始终置顶" : "开启窗口始终置顶";
+  }
+  const info = state.desktopInfo;
+  const controlsEl = $("desktop-service-controls");
+  const lifecycleEl = $("desktop-lifecycle-badge");
+  const startBtn = $("desktop-service-start");
+  const stopSvcBtn = $("desktop-service-stop");
+  const compatCheck = $("desktop-compat-auth");
+  const rotateBtn = $("desktop-rotate-secret");
+  const compatNote = $("desktop-compat-note");
+  const modeTunnelBtn = $("desktop-mode-tunnel");
+  const modeServeBtn = $("desktop-mode-serve");
+  const endpointEl = $("desktop-endpoint");
+  const copyBtn = $("desktop-copy-endpoint");
+  const pairForm = $("desktop-pair-form");
+  const hintEl = $("desktop-pair-hint");
+  const stopBtn = $("desktop-stop-call");
+  const skillBtn = $("desktop-open-skill");
+
+  const lifecycle = info?.lifecycle || (state.dashboard?.service?.state === "ready" ? "running" : "stopped");
+  const activeAuth = info?.authMode || state.desktopForm.authMode || "oauth";
+  const isRunningOrStarting = lifecycle === "running" || lifecycle === "starting";
+
+  if (controlsEl) {
+    controlsEl.hidden = !info?.canControlService;
+  }
+  if (modeTunnelBtn && modeServeBtn) {
+    modeTunnelBtn.setAttribute("aria-checked", String(state.desktopForm.mode === "tunnel"));
+    modeServeBtn.setAttribute("aria-checked", String(state.desktopForm.mode === "serve"));
+  }
+  if (compatCheck) {
+    compatCheck.checked = state.desktopForm.authMode === "secret-url";
+  }
+  if (rotateBtn) {
+    rotateBtn.hidden = state.desktopForm.authMode !== "secret-url" && activeAuth !== "secret-url";
+    rotateBtn.disabled = state.desktopServiceBusy;
+  }
+  if (compatNote) {
+    compatNote.hidden = state.desktopForm.authMode !== "secret-url";
+  }
+  if (lifecycleEl) {
+    lifecycleEl.dataset.state = lifecycle;
+    const modeTag = info?.mode ? " · " + info.mode : "";
+    lifecycleEl.textContent = (LIFECYCLE_LABELS[lifecycle] || lifecycle) + (isRunningOrStarting ? modeTag : "");
+  }
+  if (startBtn && stopSvcBtn) {
+    startBtn.disabled = state.desktopServiceBusy || lifecycle === "starting" || lifecycle === "stopping";
+    stopSvcBtn.disabled = state.desktopServiceBusy || lifecycle === "stopping";
+    if (lifecycle === "running") {
+      startBtn.textContent = state.desktopFormDirty ? "应用并重启" : "重启";
+      stopSvcBtn.hidden = false;
+    } else if (lifecycle === "starting") {
+      startBtn.textContent = "启动中…";
+      stopSvcBtn.hidden = false;
+    } else {
+      startBtn.textContent = "启动 " + state.desktopForm.mode;
+      stopSvcBtn.hidden = true;
+    }
+  }
+
+  const endpoint = info?.mcpEndpoint || (state.dashboard?.service?.origin ? state.dashboard.service.origin + (info?.mcpPath || "/mcp") : "");
+  if (endpointEl && copyBtn) {
+    if (endpoint && lifecycle === "running") {
+      endpointEl.textContent = endpoint;
+      endpointEl.title = endpoint;
+      copyBtn.disabled = false;
+    } else if (info?.startupError && lifecycle === "error") {
+      endpointEl.textContent = "启动失败：" + info.startupError;
+      endpointEl.title = info.startupError;
+      copyBtn.disabled = true;
+    } else if (lifecycle === "starting") {
+      endpointEl.textContent = state.desktopForm.mode === "tunnel" ? "正在启动本机服务与 HTTPS 隧道…" : "正在启动本机服务…";
+      endpointEl.title = "";
+      copyBtn.disabled = true;
+    } else if (endpoint) {
+      endpointEl.textContent = endpoint;
+      endpointEl.title = endpoint;
+      copyBtn.disabled = false;
+    } else {
+      endpointEl.textContent = "服务已停止，请选择模式后点击启动";
+      endpointEl.title = "";
+      copyBtn.disabled = true;
+    }
+  }
+  if (pairForm) {
+    pairForm.hidden = activeAuth === "secret-url";
+  }
+  if (hintEl) {
+    const pendingLinks = activeAuth === "oauth" ? Number(info?.pendingLinks ?? 0) : 0;
+    if (pendingLinks > 0) {
+      hintEl.hidden = false;
+      hintEl.textContent = "检测到 " + pendingLinks + " 个待确认配对请求，请从浏览器确认页复制配对码并点击「批准配对」。";
+    } else {
+      hintEl.hidden = true;
+      hintEl.textContent = "";
+    }
+  }
+  if (skillBtn) {
+    skillBtn.hidden = !info?.skillDir;
+  }
+  if (stopBtn) {
+    const activeCalls = state.dashboard?.activeCalls ?? [];
+    const runningCall = activeCalls.find((c) => c?.id);
+    if (runningCall) {
+      stopBtn.hidden = false;
+      stopBtn.dataset.callId = runningCall.id;
+      stopBtn.textContent = "停止运行中命令（" + activeCalls.length + "）";
+    } else {
+      stopBtn.hidden = true;
+      delete stopBtn.dataset.callId;
+    }
+  }
+}
+
 function renderAll() {
   updateHeaderAndBanners();
+  renderDesktopBar();
   renderApprovalsPanel($("panel-approvals"), state, handlers);
   renderPermissionsPanel($("panel-permissions"), state, handlers);
   renderOverviewPanel($("panel-overview"), state, handlers);
@@ -711,7 +906,15 @@ async function refreshAll(resetDraft = false, silent = false) {
   }
 
   try {
-    const dash = await getDashboard();
+    const [dash, deskInfo] = await Promise.all([
+      getDashboard(),
+      IS_DESKTOP ? getDesktopInfo().catch(() => null) : Promise.resolve(null),
+    ]);
+    if (deskInfo) {
+      state.desktopInfo = deskInfo;
+      if (typeof deskInfo.alwaysOnTop === "boolean") state.alwaysOnTop = deskInfo.alwaysOnTop;
+      syncDesktopFormFromInfo(deskInfo, false);
+    }
     state.dashboard = dash;
     state.transportError = null;
     state.transportCode = null;
@@ -758,10 +961,10 @@ async function refreshAll(resetDraft = false, silent = false) {
 }
 
 function startLiveSync() {
-  if (!IS_EXTENSION || liveSyncTimer) return;
+  if (!IS_LIVE || liveSyncTimer) return;
   liveSyncTimer = setInterval(() => {
     if (
-      document.hidden ||
+      (!IS_DESKTOP && document.hidden) ||
       state.loading ||
       state.decidingIds.size > 0 ||
       state.policySaveState === "saving"
@@ -769,12 +972,12 @@ function startLiveSync() {
       return;
     }
     refreshAll(false, true);
-  }, 3000);
+  }, IS_DESKTOP ? 1800 : 3000);
 }
 
 async function setupPreviewBar() {
   const bar = $("preview-bar");
-  if (IS_EXTENSION) {
+  if (IS_LIVE) {
     bar.hidden = true;
     return;
   }
@@ -826,6 +1029,203 @@ function setupControls() {
 
   $("refresh-btn").addEventListener("click", () => refreshAll(false));
   $("pending-callout").addEventListener("click", () => setActiveTab("approvals", true));
+
+  if (IS_DESKTOP) {
+    $("pin-toggle")?.addEventListener("click", async () => {
+      const next = !state.alwaysOnTop;
+      const res = await setAlwaysOnTop(next);
+      if (res?.ok !== false) {
+        state.alwaysOnTop = Boolean(res?.alwaysOnTop ?? next);
+        renderDesktopBar();
+        showToast(state.alwaysOnTop ? "已开启窗口置顶" : "已取消窗口置顶");
+      }
+    });
+
+    const selectMode = (mode) => {
+      state.desktopForm.mode = mode;
+      state.desktopFormDirty = true;
+      renderDesktopBar();
+    };
+    $("desktop-mode-tunnel")?.addEventListener("click", () => selectMode("tunnel"));
+    $("desktop-mode-serve")?.addEventListener("click", () => selectMode("serve"));
+
+    $("desktop-compat-auth")?.addEventListener("change", (event) => {
+      state.desktopForm.authMode = event.target.checked ? "secret-url" : "oauth";
+      state.desktopFormDirty = true;
+      renderDesktopBar();
+    });
+
+    for (const inputId of ["desktop-origin-input", "desktop-token-input", "desktop-port-input"]) {
+      $(inputId)?.addEventListener("input", () => {
+        state.desktopFormDirty = true;
+        renderDesktopBar();
+      });
+    }
+
+    $("desktop-service-start")?.addEventListener("click", async () => {
+      if (state.desktopServiceBusy) return;
+      const portText = ($("desktop-port-input")?.value ?? "").trim();
+      if (portText) {
+        const parsedPort = Number.parseInt(portText, 10);
+        if (!Number.isFinite(parsedPort) || parsedPort < 1024 || parsedPort > 65535) {
+          showToast("端口必须在 1024–65535 之间", "error");
+          return;
+        }
+      }
+      state.desktopServiceBusy = true;
+      renderDesktopBar();
+      try {
+        const cfg = readDesktopFormConfig();
+        const isRunning = state.desktopInfo?.lifecycle === "running" || state.desktopInfo?.lifecycle === "starting";
+        const res = isRunning ? await restartDesktopService(cfg) : await startDesktopService(cfg);
+        if (res?.ok) {
+          state.desktopFormDirty = false;
+          showToast(isRunning ? "正在按新配置重启服务…" : "正在启动 " + cfg.mode + " 服务…");
+          await refreshAll(true);
+        } else {
+          showToast(res?.error || "启动服务失败", "error");
+        }
+      } catch (err) {
+        showToast(err?.message || "启动服务失败", "error");
+      } finally {
+        state.desktopServiceBusy = false;
+        renderDesktopBar();
+      }
+    });
+
+    $("desktop-service-stop")?.addEventListener("click", async () => {
+      if (state.desktopServiceBusy) return;
+      state.desktopServiceBusy = true;
+      renderDesktopBar();
+      try {
+        const res = await stopDesktopService();
+        if (res?.ok) {
+          showToast("已停止本机服务与隧道");
+          await refreshAll(true);
+        } else {
+          showToast(res?.error || "停止服务失败", "error");
+        }
+      } catch (err) {
+        showToast(err?.message || "停止服务失败", "error");
+      } finally {
+        state.desktopServiceBusy = false;
+        renderDesktopBar();
+      }
+    });
+
+    $("desktop-rotate-secret")?.addEventListener("click", async () => {
+      if (state.desktopServiceBusy) return;
+      if (
+        typeof globalThis.confirm === "function" &&
+        !globalThis.confirm("重置私密密钥后旧 MCP 网址会立即失效，且新连接需要在「权限」页重新配置目录授权。确定继续吗？")
+      ) {
+        return;
+      }
+      state.desktopServiceBusy = true;
+      renderDesktopBar();
+      try {
+        const res = await rotateSecretUrl();
+        if (res?.ok) {
+          showToast(res.message || "已重置私密密钥，旧网址已失效");
+          await refreshAll(true);
+        } else {
+          showToast(res?.error || "重置密钥失败", "error");
+        }
+      } catch (err) {
+        showToast(err?.message || "重置密钥失败", "error");
+      } finally {
+        state.desktopServiceBusy = false;
+        renderDesktopBar();
+      }
+    });
+
+    $("desktop-copy-endpoint")?.addEventListener("click", async () => {
+      const endpoint = $("desktop-endpoint")?.textContent?.trim();
+      if (!endpoint || !endpoint.startsWith("http")) return;
+      const res = await copyDesktopText(endpoint);
+      if (res?.ok) {
+        showToast("已复制 MCP 网址，可直接粘贴到 Gemini 客户端「连接到 MCP 服务器」");
+      } else {
+        try {
+          await navigator.clipboard.writeText(endpoint);
+          showToast("已复制 MCP 网址");
+        } catch {
+          showToast("复制失败，请手动选中网址复制", "error");
+        }
+      }
+    });
+
+    $("desktop-pair-form")?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const input = $("desktop-pair-input");
+      const raw = input?.value?.trim() ?? "";
+      if (!raw) {
+        showToast("请先粘贴配对码或确认页链接", "error");
+        return;
+      }
+      const btn = $("desktop-pair-submit");
+      if (btn) btn.disabled = true;
+      try {
+        const res = await approveLink(raw);
+        if (res?.ok) {
+          if (input) input.value = "";
+          showToast(res.message || "已批准配对！请回到浏览器点击「继续」完成连接。");
+          await refreshAll(true);
+        } else {
+          showToast(res?.error || "配对码无效或已过期", "error");
+        }
+      } catch (err) {
+        showToast(err?.message || "批准配对失败", "error");
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    $("desktop-add-folder")?.addEventListener("click", async () => {
+      const btn = $("desktop-add-folder");
+      if (btn) btn.disabled = true;
+      try {
+        const res = await pickFolderAndAdd();
+        if (res?.cancelled) return;
+        if (res?.ok) {
+          showToast("已添加本机目录：" + (res.projectId || res.path));
+          await refreshAll(true);
+          setActiveTab("permissions");
+        } else {
+          showToast(res?.error || "添加目录失败", "error");
+        }
+      } catch (err) {
+        showToast(err?.message || "添加目录失败", "error");
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    $("desktop-open-skill")?.addEventListener("click", async () => {
+      const res = await openSkillFolder();
+      if (!res?.ok) {
+        showToast(res?.error || "无法打开 Skill 目录", "error");
+      }
+    });
+
+    $("desktop-stop-call")?.addEventListener("click", async () => {
+      const callId = $("desktop-stop-call")?.dataset?.callId;
+      if (!callId) return;
+      try {
+        await stopCall(callId);
+        showToast("已发送停止命令请求");
+        await refreshAll(false);
+      } catch (err) {
+        showToast(err?.message || "停止命令失败", "error");
+      }
+    });
+
+    globalThis.__geminiBridgeDesktopFocusApprovals = () => {
+      state.approvalFilter = "pending";
+      setActiveTab("approvals");
+      refreshAll(false, true);
+    };
+  }
 
   for (const name of TABS) {
     const btn = $(`tab-${name}`);

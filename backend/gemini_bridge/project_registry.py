@@ -34,9 +34,10 @@ def git(checkout, *args):
     if os.name == "nt":
         from .windows_jobs import environment
         env = environment() | env
+    kwargs = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {}
     return subprocess.run(
         [require_git(), "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(checkout), *args],
-        env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=12,
+        env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=12, **kwargs,
     ).stdout
 
 

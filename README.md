@@ -1,6 +1,6 @@
 # Gemini Bridge
 
-让 Gemini 网页在你的 **Linux 或 Windows** 电脑上读项目、改文件和运行命令。你可以在对话中查看改动、批准一次，或停止正在运行的本机命令。
+让 Gemini 网页与官方 Gemini 桌面客户端在你的 **Linux 或 Windows** 电脑上读项目、改文件和运行命令。你可以在对话中查看改动、批准一次，或停止正在运行的本机命令。
 
 ## 复制给本机 Agent 安装
 
@@ -22,6 +22,7 @@
   - 开启网页云端小卡自动跳过或开启本机完全放开均需阅读精准风险提示并勾选确认。
 - **一码双端浏览器扩展**：同一份前端源码零依赖构建出 **Firefox** 与 **Chrome / Edge / Brave** 双端 MV3 扩展包（附备用侧栏），权限最小化（仅限 `https://gemini.google.com/*`、`nativeMessaging` 与扩展私有 `storage`），**零遥测、零数据收集**。
 - **插件化架构（通用核心 + 可选扩展）**：未安装领域插件时核心保持极简通用；安装如 `plugins/web`（本机无头 Chromium 网页截图与报错诊断）或 `plugins/godot` 等可选插件后，后端自动上报插件权限分组，前端「更多设置」动态呈现对应开关。
+- **独立桌面审批伴侣（支持官方桌面客户端）**：可选运行 `gemini-bridge app` 启动原生窗口与系统托盘（通过同进程桥接复用本机控制面、不额外暴露 HTTP 控制端口），支持界面内静默启停 `tunnel` / `serve`、Cloudflare Named Tunnel 固定域名、以及可选的 256 位私密网址直连模式（免外部浏览器 OAuth 跳转，兼容官方 Windows Gemini 桌面客户端直接绑定）。
 
 ---
 
@@ -83,6 +84,9 @@ Windows 请在日常登录的普通用户 PowerShell 中执行，确保 Edge 或
 
 ```powershell
 pwsh -ExecutionPolicy Bypass -File .\scripts\install.ps1 -ChromeId <扩展ID>
+
+# 若配合官方 Windows Gemini 桌面客户端使用（无需浏览器扩展），推荐通过脚本（或 editable 方式 `pip install -e ./backend[desktop]`）安装独立桌面审批伴侣并创建桌面快捷方式：
+pwsh -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Desktop -Shortcut
 ```
 
 安装结束后新开一个终端。Linux 使用以下命令：
@@ -115,7 +119,8 @@ Windows 登记项目时可用 `gemini-bridge add "D:\我的项目"`。临时隧�
 
 将终端打印的 `/mcp` HTTPS 地址填入 Gemini 网页端的 MCP 连接配置，首次配对时按提示在终端执行一次 `gemini-bridge approve <配对码>` 完成本机确认；刷新 Gemini 页面后浮岛控制条自动亮绿灯即可使用。
 
-> 如你有自己的 HTTPS 反向代理或仅需纯回环监听，可改用 `gemini-bridge serve --origin https://your-domain.example`；更多命令行与回归测试说明详见 [backend/README.md](backend/README.md)。
+> 如你有自己的 HTTPS 反向代理或仅需纯回环监听，可改用 `gemini-bridge serve --origin https://your-domain.example`；如需固定公网域名，可在 `tunnel` / `app` 传入 `--tunnel-token <TOKEN> --origin https://your-domain.example`。
+> 使用官方桌面客户端时，可直接运行 `gemini-bridge app`（或双击桌面快捷方式）打开独立审批伴侣（目前主要面向 Windows，Linux 仍推荐浏览器扩展），在界面内静默启停 `tunnel` / `serve`、按需勾选「兼容客户端授权（私密网址，免浏览器跳转）」并一键复制 MCP 网址完成绑定。请注意不要将本机状态目录同步到网盘，Named Tunnel 令牌建议优先通过 `GEMINI_BRIDGE_TUNNEL_TOKEN` 环境变量传入；更多命令行与回归测试说明详见 [backend/README.md](backend/README.md)。
 
 ### 4. 在新对话中一键激活与验证
 

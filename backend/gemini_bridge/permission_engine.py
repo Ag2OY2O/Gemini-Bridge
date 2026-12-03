@@ -19,6 +19,7 @@ from .permission_scope import Resolver, Scope, file_stamp, preview
 active_call = contextvars.ContextVar("bridge_authorized_call")
 logger = logging.getLogger(__name__)
 executing_job = contextvars.ContextVar("bridge_executing_job", default=None)
+secret_url_subject = contextvars.ContextVar("bridge_secret_url_subject", default=None)
 
 
 class ProtectedMCP(FastMCP):
@@ -40,14 +41,15 @@ class ProtectedMCP(FastMCP):
 
     async def call_tool(self, name, arguments):
         token = get_access_token()
-        if not token:
+        subject = token.subject if token else secret_url_subject.get()
+        if not subject:
             raise PermissionError("An authenticated connection is required.")
         if name == "run_command" and (cancellation := getattr(self, "command_cancellation", None)):
             request_id = self._mcp_server.request_context.request_id
             return await cancellation.track(
-                token.subject, request_id, lambda: self.permissions.call(token.subject, name, arguments)
+                subject, request_id, lambda: self.permissions.call(subject, name, arguments)
             )
-        return await self.permissions.call(token.subject, name, arguments)
+        return await self.permissions.call(subject, name, arguments)
 
 
 class Permissions:

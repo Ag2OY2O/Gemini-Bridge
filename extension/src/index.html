@@ -19,6 +19,12 @@
         </span>
       </div>
       <div class="topbar-actions">
+        <button id="pin-toggle" class="circle-btn" type="button" hidden title="切换窗口始终置顶" aria-label="切换窗口始终置顶" aria-pressed="false">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 17v5"/>
+            <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6a1 1 0 0 1 1-1h.5a1 1 0 0 0 0-2h-9a1 1 0 0 0 0 2H8a1 1 0 0 1 1 1z"/>
+          </svg>
+        </button>
         <button id="theme-toggle" class="circle-btn" type="button" title="切换深浅色主题（当前：自动）" aria-label="切换深浅色主题">
           <svg id="theme-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="4"/>
@@ -37,6 +43,56 @@
     <section id="preview-bar" class="preview-bar" hidden aria-label="本地演示场景">
       <label class="preview-tag" for="scenario-select">预览</label>
       <select id="scenario-select" class="preview-select"></select>
+    </section>
+
+    <section id="desktop-bar" class="desktop-bar" hidden aria-label="桌面客户端快捷操作">
+      <div id="desktop-service-controls" class="desktop-service-controls" hidden>
+        <div class="desktop-row">
+          <div class="desktop-seg" role="radiogroup" aria-label="服务启动模式">
+            <button id="desktop-mode-tunnel" class="desktop-seg-btn" type="button" role="radio" aria-checked="true" data-mode="tunnel">tunnel</button>
+            <button id="desktop-mode-serve" class="desktop-seg-btn" type="button" role="radio" aria-checked="false" data-mode="serve">serve</button>
+          </div>
+          <span id="desktop-lifecycle-badge" class="desktop-lifecycle" data-state="stopped">已停止</span>
+          <button id="desktop-service-start" class="desktop-btn primary" type="button">启动</button>
+          <button id="desktop-service-stop" class="desktop-btn danger" type="button" hidden>停止</button>
+        </div>
+
+        <div class="desktop-auth-row">
+          <label class="desktop-check" title="生成 256 位随机私密 MCP 网址，无需外部浏览器 OAuth 跳转，支持官方 Gemini 桌面客户端直接绑定">
+            <input id="desktop-compat-auth" type="checkbox">
+            <span>兼容客户端授权（私密网址，免浏览器跳转）</span>
+          </label>
+          <button id="desktop-rotate-secret" class="desktop-link-btn" type="button" hidden>重置密钥</button>
+        </div>
+        <div id="desktop-compat-note" class="desktop-note" hidden>
+          已启用 256 位随机私密网址，桌面客户端与网页端均可直接粘贴绑定；请勿外泄该网址，写/删/命令仍需本机审批。
+        </div>
+
+        <details id="desktop-advanced" class="desktop-advanced">
+          <summary>高级连接选项（固定域名 / 隧道 Token / 端口）</summary>
+          <div class="desktop-adv-grid">
+            <input id="desktop-origin-input" class="desktop-input" type="text" placeholder="公网 HTTPS 域名（可选，如 https://mcp.example.com）" aria-label="公网 HTTPS 域名">
+            <input id="desktop-token-input" class="desktop-input" type="password" placeholder="Cloudflare Named Tunnel Token（可选，用于固定隧道）" aria-label="Cloudflare 隧道 Token">
+            <input id="desktop-port-input" class="desktop-input" type="number" min="1024" max="65535" placeholder="本机监听端口（1024–65535，默认 47645）" aria-label="监听端口">
+          </div>
+        </details>
+      </div>
+
+      <div class="desktop-row">
+        <span class="desktop-tag">MCP 网址</span>
+        <code id="desktop-endpoint" class="desktop-endpoint">服务未启动</code>
+        <button id="desktop-copy-endpoint" class="desktop-btn primary" type="button" disabled>复制</button>
+      </div>
+      <form id="desktop-pair-form" class="desktop-row" autocomplete="off">
+        <input id="desktop-pair-input" class="desktop-input" type="text" placeholder="粘贴配对码或确认页链接以批准 OAuth 连接" aria-label="配对码">
+        <button id="desktop-pair-submit" class="desktop-btn" type="submit">批准配对</button>
+      </form>
+      <div id="desktop-pair-hint" class="desktop-hint" hidden></div>
+      <div class="desktop-actions">
+        <button id="desktop-add-folder" class="desktop-chip-btn" type="button">+ 添加本机目录</button>
+        <button id="desktop-open-skill" class="desktop-chip-btn" type="button">打开 Skill 目录</button>
+        <button id="desktop-stop-call" class="desktop-chip-btn danger" type="button" hidden>停止运行中命令</button>
+      </div>
     </section>
 
     <div id="global-banner" class="banner" hidden role="alert"></div>
