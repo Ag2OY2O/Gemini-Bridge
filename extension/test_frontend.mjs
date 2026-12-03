@@ -10,7 +10,17 @@ import { fileURLToPath } from "node:url";
 
 import { scanGeminiConsentCards } from "./src/consent_detector.js";
 import { describePolicySummary, formatAction, formatInstallCommand, isWindowsPlatform, sampleProjectPath } from "./src/renderers.js";
-import { mountGeminiBridgeOverlay } from "./src/bridge_overlay.js";
+import {
+  activateGeminiConnector,
+  deactivateGeminiConnector,
+  extractConnectorMenuCandidates,
+  extractRevealableLocalPath,
+  hasConnectorMentionInEditor,
+  isBridgeConsentCard,
+  isCodeInModelReply,
+  mountGeminiBridgeOverlay,
+  pickAutoWebConsentButton,
+} from "./src/bridge_overlay.js";
 
 // 轻量 DOM 模拟，用于无浏览器依赖快速回归 DOM 识别器逻辑
 class MockElement {
@@ -41,6 +51,23 @@ class MockElement {
   }
 
   get isConnected() {
+    return true;
+  }
+
+  get nodeType() {
+    return 1;
+  }
+
+  get firstChild() {
+    return this.children[0] ?? null;
+  }
+
+  focus() {}
+
+  dispatchEvent(ev) {
+    const type = ev?.type;
+    if (!type) return true;
+    for (const fn of [...(this._listeners?.get(type) ?? [])]) fn(ev);
     return true;
   }
 
@@ -1292,4 +1319,586 @@ function makeDoc(...cards) {
   ovLegacy.destroy();
 }
 
-console.log("[test_frontend] ALL PASSED (consent flat/nested/hijacked + strict policy summary + manifests + live overlay glow + command split button + stopCall + approvalId binding + compact home island + bidirectional shuttle & reload handoff + workspaceAdd 0/1/many & legacy fallback)");
+// 8. 灵动岛「激活工具」一键挂载 MCP 连接测试（菜单分区识名 / 保留已输入文字 / 防重复 / 自动识名 / 多候选弹窗 / 失败撤回 / 设置保存）
+{
+  const makeMenuItem = (label) => {
+    const item = new MockElement("div", { role: "menuitem", "aria-label": label }, label);
+    item._rect = { left: 420, top: 360, width: 280, height: 34, right: 700, bottom: 394 };
+    return item;
+  };
+
+  function makeGeminiMentionScene(menuSpecs, initialValue = "") {
+    const doc = makeDoc();
+    globalThis.document = doc;
+    globalThis.location = { pathname: "/app/demo-chat" };
+
+    const pill = new MockElement("div", { "data-gemini-bridge-composer": "1" });
+    pill._rect = { left: 320, top: 760, width: 760, height: 64, right: 1080, bottom: 824 };
+    const editor = new MockElement("textarea", { "aria-label": "为 Gemini 输入提示" });
+    editor.value = initialValue;
+    editor._rect = { left: 360, top: 770, width: 620, height: 40, right: 980, bottom: 810 };
+    pill.append(editor);
+    doc.body.children[0].append(pill);
+
+    let menuEl = null;
+    const picked = [];
+    let suppressedWhileMenuOpened = false;
+    const closeMenu = () => {
+      if (menuEl) {
+        menuEl.remove();
+        menuEl = null;
+      }
+    };
+
+    editor.addEventListener("input", () => {
+      const val = String(editor.value || "");
+      if ((val === "@" || /(?:^|\s)@$/.test(val)) && !menuEl) {
+        if (doc.documentElement.getAttribute("data-gb-activating-mention") === "1") {
+          suppressedWhileMenuOpened = true;
+        }
+        menuEl = new MockElement("div", { role: "menu" });
+        menuEl._rect = { left: 360, top: 420, width: 320, height: 280, right: 680, bottom: 700 };
+        for (const label of menuSpecs) {
+          const item = makeMenuItem(label);
+          item.addEventListener("click", () => {
+            const cleanTitle = label.split(/[,，]/)[0].trim();
+            picked.push(cleanTitle);
+            // 模拟 Gemini 将末尾 '@' 替换为官方 \ufeff<Name>\ufeff 芯片并保留原文字
+            editor.value = String(editor.value || "").replace(/@$/, `\ufeff${cleanTitle}\ufeff `);
+            closeMenu();
+          });
+          menuEl.append(item);
+        }
+        doc.body.append(menuEl);
+      }
+    });
+
+    return { doc, pill, editor, picked, closeMenu, wasSuppressed: () => suppressedWhileMenuOpened };
+  }
+
+  // 8A. 菜单分区解析：正确隔离 Skill、内置 Google 应用与自定义 MCP
+  {
+    const scene = makeGeminiMentionScene([
+      "local-code-helper, Access local code",
+      "查看所有 skill",
+      "Google Keep, Notes app",
+      "Google 云端硬盘, Drive files",
+      "Gmail, Email",
+      "Workspace, Retrieve info",
+      "Gemini Bridge",
+      "查看所有关联应用, Connect apps",
+    ]);
+    scene.editor.value = "@";
+    scene.editor.dispatchEvent({ type: "input" });
+    const parsed = extractConnectorMenuCandidates(scene.doc);
+    assert.deepEqual(parsed.skills.map((s) => s.name), ["local-code-helper"], "Skill 应归入 skills 分区");
+    assert.deepEqual(parsed.customApps.map((c) => c.name), ["Gemini Bridge"], "应过滤 Google 内置应用，只剩自定义 MCP");
+    scene.closeMenu();
+  }
+
+  // 8B. 灵动岛点击「激活工具」：精准命中默认连接名、保留用户已写文字、二次点击不重复插入
+  {
+    const scene = makeGeminiMentionScene(
+      [
+        "local-code-helper, Access local code",
+        "查看所有 skill",
+        "Gmail, Email",
+        "Google Keep, Notes",
+        "Gemini Bridge",
+        "查看所有关联应用",
+      ],
+      "帮我扫描本地项目文件"
+    );
+    let savedName = "";
+    const transport = {
+      mode: "extension",
+      defaultConnectorName: "Gemini Bridge",
+      getConnectorName: async () => savedName,
+      setConnectorName: async (v) => {
+        savedName = v;
+      },
+      getDashboard: async () => ({
+        service: { state: "ready", version: "0.1.1", port: 47645 },
+        enforcement: "active",
+        capabilities: { workspaceAdd: true },
+        projects: [{ id: "demo-app", path: "/workspace/demo-app", tasks: [], isDefault: true }],
+        connections: [{ id: "conn-1", label: "Gemini · demo" }],
+        policies: [{ projectId: "demo-app", connectionId: "conn-1", revision: 1, policy: { read: "allow", write: "ask", delete: "ask", push: "deny", power: "deny", command: "ask", commandAllowPrefixes: [], tasks: {}, plugins: {} } }],
+        plugins: [],
+        pendingCount: 0,
+        activeCalls: [],
+        lastToolCall: null,
+      }),
+      listApprovals: async () => ({ items: [] }),
+      listActivity: async () => ({ items: [], nextCursor: null }),
+    };
+    const ov = mountGeminiBridgeOverlay({ transport, shadowMode: "open" });
+    await new Promise((r) => setTimeout(r, 30));
+    const bottom = scene.doc.querySelector('[data-gemini-bridge-host="bottom"]');
+    const actBtn = bottom._shadow.querySelector('[data-action="activate-connector"]');
+    assert.ok(actBtn, "服务就绪时灵动岛应显示「激活工具」按钮");
+    assert.ok(actBtn.textContent.includes("激活工具"));
+
+    actBtn.click();
+    await new Promise((r) => setTimeout(r, 240));
+    assert.deepEqual(scene.picked, ["Gemini Bridge"], "应选中 Gemini Bridge 菜单项");
+    assert.equal(scene.wasSuppressed(), true, "触发 @ 菜单瞬间应已挂上静默防闪烁标记");
+    assert.equal(scene.doc.documentElement.getAttribute("data-gb-activating-mention"), null, "激活完成后应清理防闪烁标记");
+    assert.equal(scene.editor.value, "帮我扫描本地项目文件 \ufeffGemini Bridge\ufeff ", "应以空格分隔追加官方芯片并完整保留用户已有输入");
+    assert.equal(hasConnectorMentionInEditor(scene.editor, "Gemini Bridge"), true);
+    const glowShell = bottom._shadow.querySelector(".gb-bar-shell");
+    assert.equal(glowShell?.getAttribute("data-glow"), "on", "激活完成后灵动岛应亮起旋转流光光晕");
+    assert.ok(bottom._shadow.querySelector(".gb-bar-orbit"), "激活完成后应挂载流光旋转轨道层");
+    const activatedBtn = bottom._shadow.querySelector('[data-action="activate-connector"]');
+    assert.equal(activatedBtn?.getAttribute("data-activated"), "true", "激活后按钮应保持已激活状态");
+    assert.ok(activatedBtn?.textContent.includes("已激活"), "激活后按钮文案应为「已激活」");
+    assert.ok((activatedBtn?.querySelector("svg")?.children.length ?? 0) > 0, "已激活按钮的 check 对勾图标应包含真实 SVG path");
+
+    // 再次点击「已激活」按钮 -> 自动移除输入框里的工具芯片、保留用户原文字、恢复为未激活并熄灭流光
+    const toggleOffBtn = bottom._shadow.querySelector('[data-action="activate-connector"]');
+    toggleOffBtn.click();
+    assert.equal(scene.editor.value, "帮我扫描本地项目文件", "点击已激活按钮应移除芯片并完整保留用户原本文字");
+    const afterOffBtn = bottom._shadow.querySelector('[data-action="activate-connector"]');
+    assert.equal(afterOffBtn?.getAttribute("data-activated"), "false", "取消激活后按钮应恢复为未激活态");
+    assert.ok(afterOffBtn?.textContent.includes("激活工具"), "取消激活后文案应恢复「激活工具」");
+    assert.notEqual(bottom._shadow.querySelector(".gb-bar-shell")?.getAttribute("data-glow"), "on", "取消激活后流光应停止常亮");
+
+    // 再次点击应重新激活并切回会话路径验证持久态
+    afterOffBtn.click();
+    await new Promise((r) => setTimeout(r, 240));
+    assert.equal(bottom._shadow.querySelector('[data-action="activate-connector"]')?.getAttribute("data-activated"), "true");
+
+    // 切回新对话首页且清空输入框 -> 按钮应自动恢复回「激活工具」，光晕切入 fading 熄灭
+    scene.editor.value = "";
+    globalThis.location = { pathname: "/app" };
+    ov.refresh(false);
+    await new Promise((r) => setTimeout(r, 30));
+    const resetBtn = bottom._shadow.querySelector('[data-action="activate-connector"]');
+    assert.equal(resetBtn?.getAttribute("data-activated"), "false", "切到空的新对话后应恢复未激活状态");
+    assert.ok(resetBtn?.textContent.includes("激活工具"), "切到新对话后文案应恢复「激活工具」");
+    assert.notEqual(bottom._shadow.querySelector(".gb-bar-shell")?.getAttribute("data-glow"), "on", "未激活状态下流光不应继续常亮");
+
+    // 切回刚才已激活的会话路径 -> 即使输入框已清空（消息已发出），该会话仍持久保持「已激活」并持续流转光晕
+    globalThis.location = { pathname: "/app/demo-chat" };
+    ov.refresh(false);
+    await new Promise((r) => setTimeout(r, 30));
+    const backBtn = bottom._shadow.querySelector('[data-action="activate-connector"]');
+    assert.equal(backBtn?.getAttribute("data-activated"), "true", "回到已激活会话后应持续保持「已激活」");
+    assert.equal(bottom._shadow.querySelector(".gb-bar-shell")?.getAttribute("data-glow"), "on", "已激活会话下流光应持续保持旋转");
+
+    // 重新填回芯片验证调用 activateConnector 不重复插入
+    scene.editor.value = "\ufeffGemini Bridge\ufeff ";
+    const prevPickLen = scene.picked.length;
+    const secondRes = await ov.activateConnector();
+    assert.equal(secondRes.status, "already_active");
+    assert.equal(scene.picked.length, prevPickLen, "已挂载时不应重复点击菜单");
+
+    // 验证 contenteditable 内不可编辑芯片节点（Quill Blot 形态）可被 deactivateGeminiConnector 干净移除
+    const ceDoc = makeDoc();
+    const cePill = new MockElement("div", { "data-gemini-bridge-composer": "1" });
+    const ceEd = new MockElement("div", { contenteditable: "true", role: "textbox" });
+    const ceP = new MockElement("p");
+    const chipWrap = new MockElement("span", { class: "ql-mention-blot", contenteditable: "false" });
+    chipWrap.append(new MockElement("span", {}, "\ufeffGemini Bridge\ufeff"));
+    const userSpan = new MockElement("span", {}, "检查目录");
+    ceP.append(chipWrap, userSpan);
+    ceEd.append(ceP);
+    cePill.append(ceEd);
+    ceDoc.body.children[0].append(cePill);
+    assert.equal(hasConnectorMentionInEditor(ceEd, "Gemini Bridge"), true);
+    const deRes = deactivateGeminiConnector({ doc: ceDoc, pillEl: cePill, targetName: "Gemini Bridge" });
+    assert.equal(deRes.removedFromEditor, true);
+    assert.equal(hasConnectorMentionInEditor(ceEd, "Gemini Bridge"), false, "芯片 DOM 节点应被彻底移除");
+    assert.equal(ceEd.textContent.trim(), "检查目录", "移除芯片后应保留用户原文字");
+    ov.destroy();
+  }
+
+  // 8B-2. 输入框草稿里已残留孤立 '@' 或 '@@' 时点击激活，也能自动清理残留并成功激活
+  {
+    const scene = makeGeminiMentionScene(["Gmail, Email", "Gemini Bridge", "查看所有关联应用"], "@");
+    const res = await activateGeminiConnector({
+      doc: scene.doc,
+      pillEl: scene.pill,
+      targetName: "Gemini Bridge",
+      timeoutMs: 300,
+    });
+    assert.equal(res.status, "activated", "输入框已有残留 '@' 时应自动清理重触发并成功激活");
+    assert.equal(scene.editor.value, "\ufeffGemini Bridge\ufeff ", "激活后不应残留多余 '@'");
+  }
+
+  // 8C. 用户起名非默认值，但菜单中恰好仅有 1 个自定义 MCP -> 自动识别、选中并持久记住
+  {
+    const scene = makeGeminiMentionScene(
+      ["Gmail, Email", "Google Docs, Docs", "My Workstation MCP", "查看所有关联应用"],
+      ""
+    );
+    let savedName = "";
+    const transport = {
+      mode: "extension",
+      defaultConnectorName: "Gemini Bridge",
+      getConnectorName: async () => savedName,
+      setConnectorName: async (v) => {
+        savedName = v;
+      },
+      getDashboard: async () => ({
+        service: { state: "ready", version: "0.1.1", port: 47645 },
+        enforcement: "active",
+        capabilities: { workspaceAdd: true },
+        projects: [{ id: "demo-app", path: "/workspace/demo-app", tasks: [], isDefault: true }],
+        connections: [{ id: "conn-1", label: "Gemini · demo" }],
+        policies: [{ projectId: "demo-app", connectionId: "conn-1", revision: 1, policy: { read: "allow", write: "ask", delete: "ask", push: "deny", power: "deny", command: "ask", commandAllowPrefixes: [], tasks: {}, plugins: {} } }],
+        plugins: [],
+        pendingCount: 0,
+        activeCalls: [],
+        lastToolCall: null,
+      }),
+      listApprovals: async () => ({ items: [] }),
+      listActivity: async () => ({ items: [], nextCursor: null }),
+    };
+    const ov = mountGeminiBridgeOverlay({ transport, shadowMode: "open" });
+    await new Promise((r) => setTimeout(r, 30));
+    const res = await ov.activateConnector();
+    assert.equal(res.status, "activated");
+    assert.equal(res.autoDetected, true);
+    assert.equal(res.name, "My Workstation MCP");
+    assert.equal(savedName, "My Workstation MCP", "自动识别成功后应自动记住连接名");
+    assert.equal(scene.editor.value, "\ufeffMy Workstation MCP\ufeff ");
+    ov.destroy();
+  }
+
+  // 8D. 多个自定义连接且无精确匹配 -> 撤回临时 '@' 不污染原输入，弹出候选选择卡，点选后记住并激活
+  {
+    const scene = makeGeminiMentionScene(
+      ["Gmail, Email", "Workstation Alpha", "Workstation Beta", "查看所有关联应用"],
+      "检查当前目录"
+    );
+    let savedName = "";
+    const transport = {
+      mode: "extension",
+      defaultConnectorName: "Gemini Bridge",
+      getConnectorName: async () => savedName,
+      setConnectorName: async (v) => {
+        savedName = v;
+      },
+      getDashboard: async () => ({
+        service: { state: "ready", version: "0.1.1", port: 47645 },
+        enforcement: "active",
+        capabilities: { workspaceAdd: true },
+        projects: [{ id: "demo-app", path: "/workspace/demo-app", tasks: [], isDefault: true }],
+        connections: [{ id: "conn-1", label: "Gemini · demo" }],
+        policies: [{ projectId: "demo-app", connectionId: "conn-1", revision: 1, policy: { read: "allow", write: "ask", delete: "ask", push: "deny", power: "deny", command: "ask", commandAllowPrefixes: [], tasks: {}, plugins: {} } }],
+        plugins: [],
+        pendingCount: 0,
+        activeCalls: [],
+        lastToolCall: null,
+      }),
+      listApprovals: async () => ({ items: [] }),
+      listActivity: async () => ({ items: [], nextCursor: null }),
+    };
+    const ov = mountGeminiBridgeOverlay({ transport, shadowMode: "open" });
+    await new Promise((r) => setTimeout(r, 30));
+    const res = await ov.activateConnector();
+    assert.equal(res.status, "needs_choice");
+    assert.deepEqual(res.candidates, ["Workstation Alpha", "Workstation Beta"]);
+    assert.equal(scene.editor.value, "检查当前目录", "多候选未选定时应干净撤回临时 '@'，保留用户原文字");
+
+    const top = scene.doc.querySelector('[data-gemini-bridge-host="top"]');
+    const picker = top._shadow.querySelector('[data-card="connector-picker"]');
+    assert.ok(picker, "应弹出自定义连接选择卡");
+    const betaBtn = picker.querySelector('[data-connector-choice="Workstation Beta"]');
+    assert.ok(betaBtn);
+    scene.closeMenu();
+    betaBtn.click();
+    await new Promise((r) => setTimeout(r, 240));
+    assert.equal(savedName, "Workstation Beta", "点选候选后应持久化保存连接名");
+    assert.equal(scene.editor.value, "检查当前目录 \ufeffWorkstation Beta\ufeff ", "点选后应立即完成芯片挂载并保留原文字");
+    ov.destroy();
+  }
+
+  // 8E. 菜单仅含官方内置应用（无自定义 MCP）-> 撤回 ' @' 返回 not_found，且绝不在 Quill 风格编辑器下产生双重 '@@'
+  {
+    const scene = makeGeminiMentionScene(["Gmail, Email", "Google Keep, Notes", "查看所有关联应用"], "hello");
+    const direct = await activateGeminiConnector({
+      doc: scene.doc,
+      pillEl: scene.pill,
+      targetName: "Gemini Bridge",
+      timeoutMs: 200,
+    });
+    assert.equal(direct.status, "not_found");
+    assert.equal(scene.editor.value, "hello", "未找到目标连接时必须干净撤回临时 ' @'");
+    assert.equal(scene.doc.documentElement.getAttribute("data-gb-activating-mention"), null, "未找到连接退出时也必须清理防闪烁标记");
+
+    // 模拟 Quill：execCommand 与 beforeinput 都会各自插入文本，确认不会同时触发造成 '@@'
+    const qDoc = makeDoc();
+    globalThis.document = qDoc;
+    const qPill = new MockElement("div", { "data-gemini-bridge-composer": "1" });
+    const qEd = new MockElement("div", { contenteditable: "true", role: "textbox" });
+    const qP = new MockElement("p", {}, "");
+    qEd.append(qP);
+    qPill.append(qEd);
+    qDoc.body.children[0].append(qPill);
+    let qMenu = null;
+    const openIfSingleAt = () => {
+      if (qEd.textContent === "@" && !qMenu) {
+        qMenu = new MockElement("div", { role: "menu" });
+        const item = makeMenuItem("Gemini Bridge");
+        item.addEventListener("click", () => {
+          qP.textContent = "\ufeffGemini Bridge\ufeff ";
+          qMenu.remove();
+          qMenu = null;
+        });
+        qMenu.append(item);
+        qDoc.body.append(qMenu);
+      }
+    };
+    qEd.addEventListener("beforeinput", (ev) => {
+      if (ev?.inputType === "insertText" && ev?.data) {
+        qP.textContent += ev.data;
+        openIfSingleAt();
+      }
+    });
+    qDoc.execCommand = (cmd, _ui, val) => {
+      if (cmd === "insertText") {
+        qP.textContent += String(val || "");
+        openIfSingleAt();
+        return true;
+      }
+      if (cmd === "delete") {
+        qP.textContent = qP.textContent.slice(0, -1);
+        return true;
+      }
+      return false;
+    };
+    const qRes = await activateGeminiConnector({ doc: qDoc, pillEl: qPill, targetName: "Gemini Bridge", timeoutMs: 300 });
+    assert.equal(qRes.status, "activated", "Quill 编辑器下应只插入单个 '@' 并成功激活，绝不产生 '@@'");
+    assert.equal(qP.textContent, "\ufeffGemini Bridge\ufeff ");
+  }
+}
+
+// ---------- 测试 9：自动跳过网页确认卡优先点「始终允许」 + 回复路径一键在文件管理器中打开 ----------
+{
+  // 9A：pickAutoWebConsentButton 严格按 始终允许 > 允许 > 允许一次 优先级
+  const onceEl = makeBtn("允许一次");
+  const unspecEl = makeBtn("允许");
+  const persistEl = makeBtn("始终允许");
+  assert.equal(pickAutoWebConsentButton({ onceEl, unspecifiedEl: unspecEl, persistentEl: persistEl }), persistEl);
+  assert.equal(pickAutoWebConsentButton({ onceEl, unspecifiedEl: unspecEl, persistentEl: null }), unspecEl);
+  assert.equal(pickAutoWebConsentButton({ onceEl, unspecifiedEl: null, persistentEl: null }), onceEl);
+  assert.equal(pickAutoWebConsentButton({}), null);
+
+  // 9B：即使本机权限为「审批」（非完全放开），开启自动跳过网页小卡后：
+  // 1) 仅对已配置的 Bridge 连接（如 Example Local Bridge）自动点击「始终允许」；
+  // 2) 对其他云端应用（如「测试日历」）绝不自动点击、绝不隐藏接管，保留网页原生确认；
+  // 3) 路径定位按钮只加在 Gemini 回复正文，绝不加在用户消息里。
+  assert.equal(isBridgeConsentCard({ source: "Example Local Bridge" }, ["Example Local Bridge"]), true);
+  assert.equal(isBridgeConsentCard({ source: "测试日历" }, ["Example Local Bridge"]), false);
+  assert.equal(isBridgeConsentCard({ source: "Example Local Bridge 2" }, ["Example Local Bridge"]), false);
+  assert.equal(
+    isBridgeConsentCard(
+      { source: "", title: "是否允许发送标题为 Example Local Bridge 的邮件？", summary: "Example Local Bridge" },
+      ["Example Local Bridge"]
+    ),
+    false,
+    "无明确 source 来源标题时，即便标题/正文提到连接名也绝不可自动放行"
+  );
+  assert.equal(
+    isBridgeConsentCard({ source: "", title: "是否允许 Gemini Bridge 调用 read_file？" }, ["Gemini Bridge"]),
+    false,
+    "无明确 source 来源标题的扁平确认卡必须保留手动确认"
+  );
+
+  const clickedBridge = [];
+  const clickedOther = [];
+  const clickedSourceless = [];
+  const consentCard = new MockElement("remy-confirmation-card-v2", { "data-preview-consent-card": "1" });
+  const heading = new MockElement("h3", {}, "Example Local Bridge");
+  const tip = new MockElement("p", {}, "是否允许 Example Local Bridge 执行 read_file？");
+  const bOnce = makeBtn("允许一次");
+  const bAlways = makeBtn("始终允许");
+  const bDeny = makeBtn("不允许");
+  for (const b of [bOnce, bAlways, bDeny]) {
+    b.addEventListener("click", () => clickedBridge.push(b.textContent));
+  }
+  consentCard.append(heading, tip, bOnce, bAlways, bDeny);
+
+  const otherCard = new MockElement("remy-confirmation-card-v2", { "data-preview-consent-card": "1" });
+  const otherHead = new MockElement("h3", {}, "测试日历");
+  const otherTip = new MockElement("p", {}, "是否允许 测试日历 创建日程？");
+  const oOnce = makeBtn("允许一次");
+  const oAlways = makeBtn("始终允许");
+  const oDeny = makeBtn("不允许");
+  for (const b of [oOnce, oAlways, oDeny]) {
+    b.addEventListener("click", () => clickedOther.push(b.textContent));
+  }
+  otherCard.append(otherHead, otherTip, oOnce, oAlways, oDeny);
+
+  // 无独立来源标题，但正文里明确提及连接名 "Example Local Bridge" 的确认卡，必须保留手动确认
+  const sourcelessCard = new MockElement("remy-confirmation-card-v2", { "data-preview-consent-card": "1" });
+  const sourcelessTip = new MockElement("p", {}, "是否允许创建日程：Example Local Bridge 演示同步？");
+  const sOnce = makeBtn("允许一次");
+  const sAlways = makeBtn("始终允许");
+  const sDeny = makeBtn("不允许");
+  for (const b of [sOnce, sAlways, sDeny]) {
+    b.addEventListener("click", () => clickedSourceless.push(b.textContent));
+  }
+  sourcelessCard.append(sourcelessTip, sOnce, sAlways, sDeny);
+
+  // 用户发送的消息（含路径，绝不应加按钮）
+  const userTurn = new MockElement("user-query");
+  const userP = new MockElement("p", {}, "请帮我看 ");
+  const userCode = new MockElement("code", {}, "/home/demo/Downloads/from-user.txt");
+  userP.append(userCode);
+  userTurn.append(userP);
+  const previewUserMsg = new MockElement("div", { class: "msg-user" });
+  const previewUserCode = new MockElement("code", {}, "src/from-user.ts");
+  previewUserMsg.append(previewUserCode);
+
+  // 同时准备聊天回复里的行内路径、大代码块和非路径标识符
+  const reply = new MockElement("model-response");
+  const p1 = new MockElement("p", {}, "已输出到 ");
+  const codeAbs = new MockElement("code", {}, "/home/demo/Downloads/demo.mp4");
+  const codeRel = new MockElement("code", {}, "src/components/SearchBar.tsx:42-80");
+  const codeIdent = new MockElement("code", {}, "trim()");
+  const codeCmd = new MockElement("code", {}, "npm test");
+  const codeApi = new MockElement("code", {}, "/healthz");
+  const pre = new MockElement("pre");
+  const codeInPre = new MockElement("code", {}, "/home/demo/Downloads/in-pre.ts");
+  pre.append(codeInPre);
+  p1.append(codeAbs, codeRel, codeIdent, codeCmd, codeApi);
+  reply.append(p1, pre);
+
+  assert.equal(isCodeInModelReply(userCode), false, "user-query 里的路径绝不视为回复正文");
+  assert.equal(isCodeInModelReply(previewUserCode), false, ".msg-user 里的路径绝不视为回复正文");
+  assert.equal(isCodeInModelReply(codeAbs), true, "model-response 里的路径应视为回复正文");
+
+  const composer = new MockElement("div", { "data-gemini-bridge-composer": "1" });
+  composer._rect = { left: 320, top: 760, width: 760, height: 84, right: 1080, bottom: 844 };
+
+  const doc = makeDoc(consentCard, otherCard, sourcelessCard, userTurn, previewUserMsg, reply, composer);
+  globalThis.document = doc;
+
+  const revealCalls = [];
+  let allowFailOnce = false;
+  const mockDash = {
+    service: { state: "ready", version: "0.1.1", port: 47645, origin: "https://example.invalid" },
+    registry: "ready",
+    enforcement: "active",
+    mode: "local",
+    capabilities: { command: true, workspaceAdd: true, pathReveal: true },
+    plugins: [],
+    projects: [{ id: "acme-web", path: "/workspace/acme-web", tasks: [], isDefault: true }],
+    connections: [{ id: "conn_1", label: "Gemini · test" }],
+    policies: [
+      {
+        projectId: "acme-web",
+        revision: 1,
+        policy: {
+          connectionId: "conn_1",
+          read: "allow",
+          write: "ask",
+          delete: "ask",
+          push: "deny",
+          power: "deny",
+          command: "ask",
+          commandAllowPrefixes: [],
+          tasks: {},
+          plugins: {},
+        },
+      },
+    ],
+    pendingCount: 0,
+    activeCalls: [],
+    lastToolCall: null,
+  };
+
+  const transport = {
+    mode: "extension",
+    browserKind: "firefox",
+    defaultConnectorName: "Example Local Bridge",
+    getDashboard: async () => mockDash,
+    listApprovals: async () => ({ items: [] }),
+    listActivity: async () => ({ items: [], nextCursor: null }),
+    saveProjectPolicy: async () => ({}),
+    decideApproval: async () => ({}),
+    getSkipWebConsent: async () => true,
+    setSkipWebConsent: async () => {},
+    revealPath: async (targetPath, projectId) => {
+      revealCalls.push({ path: targetPath, projectId });
+      if (allowFailOnce) {
+        allowFailOnce = false;
+        throw Object.assign(new Error("目标文件不存在。"), { code: "not_found" });
+      }
+      return { path: targetPath, kind: "file", revealed: true };
+    },
+  };
+
+  const overlay = mountGeminiBridgeOverlay({ transport, theme: "dark", shadowMode: "open" });
+  await new Promise((r) => setTimeout(r, 30));
+  overlay.rescanConsent();
+  overlay.rescanPaths();
+
+  assert.deepEqual(clickedBridge, ["始终允许"], "开启自动跳过网页小卡时应对已配置 Bridge 连接优先点击「始终允许」");
+  assert.deepEqual(clickedOther, [], "绝不能自动点击其他云端应用（测试日历）的确认卡");
+  assert.equal(otherCard.getAttribute("data-gb-hijacked"), null, "其他云端应用的确认卡必须原样留在网页，不得被 Bridge 隐藏接管");
+  assert.deepEqual(clickedSourceless, [], "无明确来源标题、仅正文提及连接名的确认卡绝不能被自动放行");
+  assert.equal(sourcelessCard.getAttribute("data-gb-hijacked"), null, "无明确来源标题的确认卡必须原样留在网页保留手动确认");
+
+  // 9C：extractRevealableLocalPath 规则覆盖
+  const projects = [{ id: "custom", path: "/srv-custom/proj" }];
+  assert.equal(extractRevealableLocalPath("/home/demo/Downloads/demo.mp4", { projects, hasWorkspace: true }), "/home/demo/Downloads/demo.mp4");
+  assert.equal(extractRevealableLocalPath("D:\\projects\\demo\\README.md", { projects, hasWorkspace: true }), "D:\\projects\\demo\\README.md");
+  assert.equal(extractRevealableLocalPath("/srv-custom/proj/a.txt#L10-L20", { projects, hasWorkspace: true }), "/srv-custom/proj/a.txt");
+  assert.equal(extractRevealableLocalPath("src/Root.tsx:42-80", { projects, hasWorkspace: true }), "src/Root.tsx");
+  assert.equal(extractRevealableLocalPath("README.md", { projects, hasWorkspace: true }), "README.md");
+  assert.equal(extractRevealableLocalPath("README.md", { projects: [], hasWorkspace: false }), null);
+  assert.equal(extractRevealableLocalPath("https://github.com/a/b", { projects, hasWorkspace: true }), null);
+  assert.equal(extractRevealableLocalPath("file:///home/me/a.txt", { projects, hasWorkspace: true }), null);
+  assert.equal(extractRevealableLocalPath("../secret.txt", { projects, hasWorkspace: true }), null);
+  assert.equal(extractRevealableLocalPath("npm test", { projects, hasWorkspace: true }), null);
+  assert.equal(extractRevealableLocalPath("trim()", { projects, hasWorkspace: true }), null);
+  assert.equal(extractRevealableLocalPath("/healthz", { projects, hasWorkspace: true }), null);
+  assert.equal(extractRevealableLocalPath("gemini.google.com", { projects, hasWorkspace: true }), null);
+
+  // 9D：DOM 按钮注入、防脚本伪造点击（isTrusted）、真实点击传递 projectId 与错误提示、destroy 清理
+  const revealBtns = doc.querySelectorAll('[data-gb-path-reveal="1"]');
+  assert.equal(revealBtns.length, 2, "仅应为 2 个真实路径行内 code 注入打开按钮（跳过 pre 代码块与非路径标识符）");
+  assert.equal(revealBtns[0].getAttribute("data-gb-path"), "/home/demo/Downloads/demo.mp4");
+  assert.equal(revealBtns[1].getAttribute("data-gb-path"), "src/components/SearchBar.tsx");
+
+  // 伪造非用户真实点击（isTrusted: false）必须被拦截
+  revealBtns[0].dispatchEvent({ type: "click", isTrusted: false, preventDefault() {}, stopPropagation() {} });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(revealCalls.length, 0, "真实扩展模式下必须忽略 isTrusted !== true 的脚本伪造点击");
+
+  // 真实用户点击（isTrusted: true）正常触发并带 selectedProjectId
+  revealBtns[1].dispatchEvent({ type: "click", isTrusted: true, preventDefault() {}, stopPropagation() {} });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepEqual(revealCalls, [{ path: "src/components/SearchBar.tsx", projectId: "acme-web" }]);
+  assert.equal(revealBtns[1].getAttribute("data-state"), "ok");
+
+  // 失败反馈弹出轻提示并标记 error 态
+  allowFailOnce = true;
+  revealBtns[0].dispatchEvent({ type: "click", isTrusted: true, preventDefault() {}, stopPropagation() {} });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(revealBtns[0].getAttribute("data-state"), "error");
+  assert.ok(doc.querySelector('[data-gb-path-toast="1"]'), "定位失败时应展示轻量错误提示");
+
+  // destroy 彻底清理
+  overlay.destroy();
+  assert.equal(doc.querySelectorAll('[data-gb-path-reveal="1"]').length, 0, "destroy 后必须移除所有路径打开按钮");
+  assert.equal(doc.querySelector('[data-gb-path-toast="1"]'), null, "destroy 后必须移除路径错误提示");
+
+  // 9E：旧版宿主 capabilities.pathReveal 为 false 时零注入
+  const legacyDash = { ...mockDash, capabilities: { command: true, workspaceAdd: true, pathReveal: false } };
+  const legacyOverlay = mountGeminiBridgeOverlay({
+    transport: { ...transport, getDashboard: async () => legacyDash },
+    theme: "dark",
+    shadowMode: "open",
+  });
+  await new Promise((r) => setTimeout(r, 25));
+  legacyOverlay.rescanPaths();
+  assert.equal(doc.querySelectorAll('[data-gb-path-reveal="1"]').length, 0, "宿主未宣告 capabilities.pathReveal 时不应注入任何打开按钮");
+  legacyOverlay.destroy();
+}
+
+console.log("[test_frontend] ALL PASSED (consent flat/nested/hijacked + strict policy summary + manifests + live overlay glow + command split button + stopCall + approvalId binding + compact home island + bidirectional shuttle & reload handoff + workspaceAdd 0/1/many & legacy fallback + connector one-click activation + auto-consent always-allow & path reveal)");

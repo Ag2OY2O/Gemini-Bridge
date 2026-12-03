@@ -42,7 +42,10 @@ SERVER_INSTRUCTIONS = (
     "prefer `apply_patch` for targeted edits or `write_file` to create/replace files; "
     "use `git_read` / `git_exec` for local Git repositories; and use `run_command` / `run_task` for local commands. "
     "If a call returns `status=\"pending\"`, ask the user to confirm in the local Gemini Bridge approval card, "
-    "then check `approval_status` with the returned request ID."
+    "then check `approval_status` with the returned request ID. "
+    "When referencing, editing, or creating local files or directories in your reply, include their full local path "
+    "in inline backticks (例如 `/path/to/file` 或 `D:\\path\\to\\file`) rather than `file://` links so the user can "
+    "reveal them in their file manager with one click."
 )
 
 

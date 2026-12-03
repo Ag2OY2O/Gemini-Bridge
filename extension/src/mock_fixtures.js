@@ -245,7 +245,7 @@ function buildScenarioState(scenarioId) {
       dashboard: {
         service: { state: "ready", version: "0.1.0", port: 47645 },
         registry: "ready",
-        capabilities: { command: true, workspaceAdd: true },
+        capabilities: { command: true, workspaceAdd: true, pathReveal: true },
         projects: [],
         plugins: [],
         enforcement: "active",
@@ -266,7 +266,7 @@ function buildScenarioState(scenarioId) {
       dashboard: {
         service: { state: "ready", version: "0.1.0", port: 47645 },
         registry: "ready",
-        capabilities: { command: true, workspaceAdd: true },
+        capabilities: { command: true, workspaceAdd: true, pathReveal: true },
         projects: [baseProjects[0]],
         plugins: [],
         enforcement: "active",
@@ -413,7 +413,7 @@ function buildScenarioState(scenarioId) {
     dashboard: {
       service: { state: "ready", version: "0.1.0", port: 47645 },
       registry: "ready",
-      capabilities: { command: true, workspaceAdd: true },
+      capabilities: { command: true, workspaceAdd: true, pathReveal: true },
       projects: baseProjects,
       plugins: installedPlugins,
       enforcement: "active",
@@ -698,5 +698,38 @@ export class MockWorkbenchBackend {
       log: `path=${normalizedPath}\nisDefault=${shouldDefault}`,
     });
     return clone(created);
+  }
+
+  async revealPath(rawPath, projectId = null) {
+    await new Promise((r) => setTimeout(r, 80));
+    this._checkTransport();
+    const dash = this.state.dashboard;
+    if (!dash || dash.service?.state !== "ready") {
+      throw makeErr("unavailable", "本机权限服务未就绪。");
+    }
+    const text = String(rawPath ?? "").trim();
+    if (!text) {
+      throw makeErr("invalid_path", "路径无效。");
+    }
+    const project =
+      dash.projects.find((p) => p.id === projectId) ||
+      dash.projects.find((p) => p.isDefault) ||
+      dash.projects[0];
+    const resolved = /^(\/|[a-zA-Z]:[\\/])/.test(text)
+      ? text
+      : project
+        ? `${project.path.replace(/[\\/]+$/, "")}/${text.replace(/^\.[\\/]/, "")}`
+        : "";
+    if (!resolved) {
+      throw makeErr("outside_workspace", "当前没有已登记工作区可用于解析相对路径。");
+    }
+    if (resolved.includes("missing")) {
+      throw makeErr("not_found", `未找到目标路径：${resolved}`);
+    }
+    return {
+      path: resolved,
+      kind: /\.[a-zA-Z0-9]{1,10}$/.test(resolved) ? "file" : "directory",
+      revealed: true,
+    };
   }
 }

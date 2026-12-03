@@ -36,7 +36,8 @@ const STATUS_META = {
 };
 
 const RISK_PROMPT_LOCAL = "开启后 Gemini 可以完全自由地控制你的电脑 / 执行命令，不再询问。";
-const RISK_PROMPT_CLOUD = "开启后 Gemini 可以完全自由地控制云端电脑 / 执行命令，不再询问。";
+const RISK_PROMPT_CLOUD =
+  "开启后仅对当前已配置的本机连接确认卡自动点击「始终允许」，其他云端应用（如日历、邮件）仍保留网页确认；本机文件写入、删除与命令执行仍由本机 Gemini Bridge 审批把关。";
 const RISK_CHECK_TEXT = "我已知悉并清楚可能造成危害";
 
 const ICON_PATHS = {
@@ -93,6 +94,13 @@ const ICON_PATHS = {
     ],
   ],
   plus: [["path", { d: "M12 5v14M5 12h14" }]],
+  check: [["path", { d: "M5 12.5l4.5 4.5L19 7.5" }]],
+  plug: [
+    ["path", { d: "M12 22v-5" }],
+    ["path", { d: "M9 8V2" }],
+    ["path", { d: "M15 8V2" }],
+    ["path", { d: "M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" }],
+  ],
   folder: [
     ["path", { d: "M3.5 7.5a2 2 0 0 1 2-2h4.2l1.8 2H18.5a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-9Z" }],
   ],
@@ -2047,11 +2055,85 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   color: var(--danger);
   font-weight: 560;
 }
+.gb-bar-btn[data-tone="ok"] {
+  background: var(--ok-soft);
+  border-color: color-mix(in srgb, var(--ok) 32%, transparent);
+  color: var(--ok);
+  font-weight: 580;
+}
+
+.gb-connector-picker {
+  width: 100%;
+  max-width: 460px;
+  align-self: center;
+  padding: 13px 15px;
+  border-radius: 16px;
+  background: var(--bg-grad);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--inner-highlight), var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: gb-enter 160ms cubic-bezier(0.2, 0.85, 0.25, 1);
+}
+.gb-connector-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.gb-connector-picker-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.gb-connector-picker-sub {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-sec);
+}
+.gb-connector-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.gb-connector-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--cobalt) 34%, var(--border-strong));
+  background: var(--cobalt-soft);
+  color: var(--cobalt-ink);
+  font-size: 12px;
+  font-weight: 560;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+.gb-connector-chip:hover {
+  background: color-mix(in srgb, var(--cobalt) 24%, transparent);
+  border-color: color-mix(in srgb, var(--cobalt) 55%, transparent);
+}
+.gb-connector-inline-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gb-connector-inline-form .gb-ws-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
 
 .gb-toast {
   display: inline-flex;
   align-items: center;
-  align-self: flex-start;
+  align-self: center;
+  max-width: 100%;
   gap: 6px;
   padding: 7px 13px;
   border-radius: 999px;
@@ -2062,6 +2144,11 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   font-weight: 500;
   box-shadow: var(--inner-highlight), var(--shadow);
   animation: gb-enter 150ms cubic-bezier(0.2, 0.85, 0.25, 1);
+}
+.gb-toast[data-tone="ok"] {
+  background: color-mix(in srgb, var(--ok) 18%, var(--bg-elev));
+  border-color: color-mix(in srgb, var(--ok) 38%, var(--border-strong));
+  color: var(--ok);
 }
 .gb-toast[data-tone="error"] {
   background: var(--danger-solid);
@@ -2543,6 +2630,804 @@ function findHomeHeadingEl(doc, pillRect) {
   return best;
 }
 
+export const BUILTIN_GEMINI_APPS = new Set([
+  "google keep",
+  "google tasks",
+  "google drive",
+  "google 云端硬盘",
+  "google calendar",
+  "google 日历",
+  "google contacts",
+  "contacts",
+  "联系人",
+  "google photos",
+  "google 相册",
+  "gemini notebook",
+  "notebook",
+  "gmail",
+  "google docs",
+  "google 文档",
+  "google sheets",
+  "google 表格",
+  "google slides",
+  "google 幻灯片",
+  "google workspace",
+  "workspace",
+  "google maps",
+  "google 地图",
+  "google flights",
+  "google 机票",
+  "google hotels",
+  "google 酒店",
+  "youtube",
+  "youtube music",
+  "verify ai",
+  "spotify",
+  "whatsapp",
+  "messages",
+  "phone",
+  "utilities",
+  "openstax",
+  "github",
+]);
+
+function normalizeConnectorName(value) {
+  return String(value ?? "")
+    .replace(/[\u200b-\u200d\ufeff]/g, "")
+    .replace(/^@+/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isSkillFooterText(text) {
+  const s = String(text ?? "").trim().toLowerCase();
+  return /^查看所有\s*skill/.test(s) || /^view all\s*skills?/.test(s) || /^see all\s*skills?/.test(s);
+}
+
+function isAppFooterText(text) {
+  const s = String(text ?? "").trim().toLowerCase();
+  return (
+    /^查看所有关联应用/.test(s) ||
+    /^查看所有应用/.test(s) ||
+    /^view all\s*(connected\s*)?(apps|extensions)/.test(s) ||
+    /^manage\s*(connected\s*)?(apps|extensions)/.test(s)
+  );
+}
+
+export function parseMentionMenuItem(elNode) {
+  if (!elNode) return null;
+  const aria = (elNode.getAttribute?.("aria-label") || "").trim();
+  const rawInner = (elNode.innerText ?? elNode.textContent ?? "").trim();
+  const rawText = rawInner || aria;
+  if (!rawText) return null;
+
+  const isSkillFooter = isSkillFooterText(rawText) || isSkillFooterText(aria);
+  const isAppFooter = isAppFooterText(rawText) || isAppFooterText(aria);
+
+  // 标题优先取显式标题元素，否则取首行（若首行含逗号描述，如 aria-label "Google Keep, This tool..." 则切首段）
+  let titleText = "";
+  const titleNode = elNode.querySelector?.(
+    '[class*="title"], [class*="name"], [data-test-id*="title"], [data-test-id*="name"], strong, h3, h4'
+  );
+  if (titleNode) {
+    titleText = normalizeConnectorName(titleNode.textContent || "");
+  }
+  if (!titleText) {
+    const firstLine = (rawInner || aria)
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find(Boolean) || "";
+    const commaIdx = firstLine.search(/[,，]/);
+    titleText = normalizeConnectorName(commaIdx > 0 ? firstLine.slice(0, commaIdx) : firstLine);
+  }
+  if (!titleText) return null;
+
+  return {
+    el: elNode,
+    name: titleText,
+    rawText,
+    isSkillFooter,
+    isAppFooter,
+    isFooterNav: isSkillFooter || isAppFooter,
+  };
+}
+
+function isElementVisibleForMention(elNode) {
+  if (!elNode || !elNode.isConnected) return false;
+  if (elNode.closest?.("[data-gemini-bridge-host]")) return false;
+  if (elNode.getAttribute?.("aria-hidden") === "true" || elNode.hidden) return false;
+  const rect = elNode.getBoundingClientRect?.();
+  if (rect && (rect.width === 0 || rect.height === 0)) {
+    // 兼容无布局测试 DOM（所有元素 rect 全 0 且无 innerWidth 约束时跳过纯 0 判定）
+    const style = typeof getComputedStyle === "function" ? getComputedStyle(elNode) : null;
+    if (style && (style.display === "none" || style.visibility === "hidden")) return false;
+    if (typeof window !== "undefined" && window.innerWidth > 0 && rect.width === 0 && rect.height === 0 && !elNode.hasAttribute?.("data-gb-test-visible")) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function querySelectorAllDeep(root, selector) {
+  const out = [];
+  const visit = (node) => {
+    if (!node || typeof node.querySelectorAll !== "function") return;
+    for (const found of node.querySelectorAll(selector)) {
+      out.push(found);
+    }
+    for (const child of node.querySelectorAll("*")) {
+      if (child.shadowRoot && !child.hasAttribute?.("data-gemini-bridge-host")) {
+        visit(child.shadowRoot);
+      }
+    }
+  };
+  visit(root);
+  return out;
+}
+
+export function extractConnectorMenuCandidates(doc) {
+  // 优先极速直查 Light DOM（Gemini @ 菜单位于 cdk-overlay-container 中），仅在无结果时再深度兜底 Shadow DOM
+  let rawNodes = [...doc.querySelectorAll('[role="menuitem"], [role="option"]')].filter(isElementVisibleForMention);
+  if (rawNodes.length === 0) {
+    rawNodes = querySelectorAllDeep(doc, '[role="menuitem"], [role="option"]').filter(isElementVisibleForMention);
+  }
+  const parsed = rawNodes.map(parseMentionMenuItem).filter(Boolean);
+  if (parsed.length === 0) {
+    return { all: [], apps: [], customApps: [], skills: [] };
+  }
+
+  // 根据 Gemini 官方 @ 菜单锚点（查看所有 skill / 查看所有关联应用）切分区段
+  const skillFooterIdx = parsed.findIndex((p) => p.isSkillFooter);
+  const appFooterIdx = parsed.findIndex((p) => p.isAppFooter);
+
+  const items = [];
+  for (let i = 0; i < parsed.length; i++) {
+    const p = parsed[i];
+    if (p.isFooterNav) continue;
+    let section = "app";
+    if (skillFooterIdx >= 0 && i < skillFooterIdx) {
+      section = "skill";
+    } else if (appFooterIdx >= 0 && i > appFooterIdx) {
+      section = "other";
+    }
+    items.push({ ...p, section });
+  }
+
+  const apps = items.filter((it) => it.section === "app");
+  const skills = items.filter((it) => it.section === "skill");
+  const customApps = apps.filter((it) => !BUILTIN_GEMINI_APPS.has(it.name.toLowerCase()));
+  return { all: items, apps, customApps, skills };
+}
+
+export function findComposerEditor(doc, pillEl = null) {
+  const selectors = [
+    '[contenteditable="true"][role="textbox"]',
+    'rich-textarea [contenteditable="true"]',
+    '[contenteditable="true"]',
+    "textarea",
+  ];
+  const scopes = pillEl && pillEl.isConnected ? [pillEl, doc] : [doc];
+  for (const scope of scopes) {
+    for (const sel of selectors) {
+      for (const candidate of scope.querySelectorAll(sel)) {
+        if (candidate.closest?.("[data-gemini-bridge-host]")) continue;
+        const aria = (candidate.getAttribute?.("aria-label") || "").toLowerCase();
+        if (aria.includes("搜索") || aria.includes("search")) continue;
+        const rect = candidate.getBoundingClientRect?.();
+        if (rect && rect.width === 0 && rect.height === 0 && !candidate.hasAttribute?.("data-gb-test-visible")) {
+          continue;
+        }
+        return candidate;
+      }
+    }
+  }
+  return null;
+}
+
+export function hasConnectorMentionInEditor(editor, name) {
+  const norm = normalizeConnectorName(name).toLowerCase();
+  if (!editor || !norm) return false;
+  const raw =
+    editor.tagName === "TEXTAREA" || editor.tagName === "INPUT"
+      ? String(editor.value ?? "")
+      : String(editor.textContent ?? "");
+  // Gemini 官方提及芯片文本以 \ufeff<Name>\ufeff 形式存在于富文本编辑器中
+  const lower = raw.toLowerCase();
+  if (lower.includes(`\ufeff${norm}\ufeff`)) return true;
+  const chipNodes = editor.querySelectorAll?.(
+    '[contenteditable="false"], [class*="mention"], [class*="chip"], [data-mention], [data-extension-name]'
+  );
+  if (chipNodes) {
+    for (const chip of chipNodes) {
+      const chipText = normalizeConnectorName(chip.textContent || chip.getAttribute?.("data-extension-name") || "").toLowerCase();
+      if (chipText === norm) return true;
+    }
+  }
+  return false;
+}
+
+function getEditorPlainText(editor) {
+  if (!editor) return "";
+  if (editor.tagName === "TEXTAREA" || editor.tagName === "INPUT") return String(editor.value ?? "");
+  return String(editor.textContent ?? "");
+}
+
+function makeKeyEvent(type, key, code, shiftKey = false) {
+  const Ctor = typeof globalThis.KeyboardEvent === "function" ? globalThis.KeyboardEvent : globalThis.Event;
+  if (!Ctor) return null;
+  try {
+    return new Ctor(type, {
+      key,
+      code,
+      shiftKey,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+    });
+  } catch {
+    return new Event(type, { bubbles: true, cancelable: true });
+  }
+}
+
+function makeInputEvent(type, inputType, data) {
+  const Ctor = typeof globalThis.InputEvent === "function" ? globalThis.InputEvent : globalThis.Event;
+  if (!Ctor) return null;
+  try {
+    return new Ctor(type, {
+      inputType,
+      data,
+      bubbles: true,
+      cancelable: type === "beforeinput",
+      composed: true,
+    });
+  } catch {
+    return new Event(type, { bubbles: true });
+  }
+}
+
+function findLastEditableBlock(editor) {
+  let target = editor;
+  const children = editor?.children;
+  if (children && children.length > 0) {
+    const last = children[children.length - 1];
+    const tag = last?.tagName?.toLowerCase();
+    if (tag === "p" || tag === "div") target = last;
+  }
+  return target;
+}
+
+function moveCaretToEnd(editor, doc) {
+  if (!editor) return;
+  editor.focus?.();
+  if (editor.tagName === "TEXTAREA" || editor.tagName === "INPUT") {
+    const len = String(editor.value ?? "").length;
+    try {
+      editor.setSelectionRange?.(len, len);
+    } catch {}
+    return;
+  }
+  const sel = globalThis.getSelection?.() || doc.defaultView?.getSelection?.();
+  if (!sel || typeof doc.createRange !== "function") return;
+  const range = doc.createRange();
+  const block = findLastEditableBlock(editor) || editor;
+  // 空 Quill 段落形如 <p><br></p>：光标应落在 <p> 偏移 0（<br> 之前），避免落在 <br> 之后偏位
+  const hasRealText = String(block.textContent || "").length > 0;
+  if (!hasRealText && block.firstChild && block.firstChild.nodeType === 1 && block.firstChild.tagName?.toLowerCase() === "br") {
+    range.setStart(block, 0);
+    range.collapse(true);
+  } else {
+    range.selectNodeContents(block);
+    range.collapse(false);
+  }
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
+function fireAtMentionPoke(editor, doc) {
+  const inp = makeInputEvent("input", "insertText", "@");
+  if (inp) editor.dispatchEvent(inp);
+  try {
+    doc.dispatchEvent?.(new Event("selectionchange"));
+  } catch {}
+  const ku = makeKeyEvent("keyup", "@", "Digit2", true);
+  if (ku) editor.dispatchEvent(ku);
+}
+
+function insertAtTrigger(editor, doc) {
+  moveCaretToEnd(editor, doc);
+  const before = getEditorPlainText(editor);
+  const needsLeadSpace = before.trim().length > 0 && !/\s$/.test(before);
+  const insertText = needsLeadSpace ? " @" : "@";
+
+  if (editor.tagName === "TEXTAREA" || editor.tagName === "INPUT") {
+    editor.value = before + insertText;
+    const end = editor.value.length;
+    editor.setSelectionRange?.(end, end);
+    const inp = makeInputEvent("input", "insertText", "@");
+    if (inp) editor.dispatchEvent(inp);
+    return { method: "textarea", insertedText: insertText };
+  }
+
+  // 严禁在 execCommand 之前同时派发 beforeinput，否则 Quill 会响应 beforeinput 插入一次、execCommand 再插一次变成 "@@"
+  let method = "none";
+  if (typeof doc.execCommand === "function") {
+    try {
+      if (doc.execCommand("insertText", false, insertText)) {
+        method = "execCommand";
+      }
+    } catch {}
+  }
+
+  let current = getEditorPlainText(editor);
+  if (current === before) {
+    // 第 2 顺位：若 execCommand 未生效，再通过 beforeinput 让富文本框架自行插入
+    const bi = makeInputEvent("beforeinput", "insertText", insertText);
+    if (bi) editor.dispatchEvent(bi);
+    current = getEditorPlainText(editor);
+    if (current !== before) method = "beforeinput";
+  }
+
+  if (current === before) {
+    // 第 3 顺位：兜底在末段插入文本节点并派发 input
+    const block = findLastEditableBlock(editor) || editor;
+    const node = doc.createTextNode(insertText);
+    if (block.firstChild && block.firstChild.nodeType === 1 && block.firstChild.tagName?.toLowerCase() === "br") {
+      block.insertBefore(node, block.firstChild);
+    } else {
+      block.append(node);
+    }
+    moveCaretToEnd(editor, doc);
+    const inp = makeInputEvent("input", "insertText", "@");
+    if (inp) editor.dispatchEvent(inp);
+    method = "dom";
+  }
+
+  // 防双重 "@@" 保险：若意外多插了一个 "@"，立即删掉多余那个
+  current = getEditorPlainText(editor);
+  if (!before.endsWith("@") && current.endsWith("@@") && typeof doc.execCommand === "function") {
+    try {
+      moveCaretToEnd(editor, doc);
+      doc.execCommand("delete", false);
+    } catch {}
+  }
+
+  moveCaretToEnd(editor, doc);
+  return { method, insertedText: insertText };
+}
+
+function revertAtTrigger(editor, doc, insertedText = "@") {
+  if (!editor) return;
+  const suffix = insertedText || "@";
+  if (editor.tagName === "TEXTAREA" || editor.tagName === "INPUT") {
+    const cur = String(editor.value ?? "");
+    if (cur.endsWith(suffix)) {
+      editor.value = cur.slice(0, -suffix.length);
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    } else if (cur.endsWith("@")) {
+      editor.value = cur.slice(0, -1);
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    return;
+  }
+
+  const beforeRevert = getEditorPlainText(editor);
+  const removeLen = beforeRevert.endsWith(suffix) ? suffix.length : beforeRevert.endsWith("@") ? 1 : 0;
+  if (removeLen === 0) return;
+
+  if (typeof doc.execCommand === "function") {
+    try {
+      moveCaretToEnd(editor, doc);
+      for (let i = 0; i < removeLen; i++) {
+        doc.execCommand("delete", false);
+      }
+      if (getEditorPlainText(editor).length <= beforeRevert.length - removeLen) {
+        return;
+      }
+    } catch {}
+  }
+
+  // DOM 兜底清理末尾刚插入的 '@' 或 ' @'
+  const block = findLastEditableBlock(editor) || editor;
+  const lastNode = block?.lastChild;
+  if (lastNode && lastNode.nodeType === 3) {
+    const val = String(lastNode.nodeValue || "");
+    let rest = null;
+    if (val.endsWith(suffix)) rest = val.slice(0, -suffix.length);
+    else if (val.endsWith("@")) rest = val.slice(0, -1);
+    if (rest !== null) {
+      if (rest.length > 0) lastNode.nodeValue = rest;
+      else lastNode.remove();
+      const inp = makeInputEvent("input", "deleteContentBackward", null);
+      if (inp) editor.dispatchEvent(inp);
+    }
+  }
+}
+
+function dispatchSafeClick(elNode) {
+  if (!elNode) return;
+  const opts = { bubbles: true, cancelable: true, composed: true };
+  try {
+    if (typeof globalThis.PointerEvent === "function") {
+      elNode.dispatchEvent(new globalThis.PointerEvent("pointerdown", opts));
+    }
+  } catch {}
+  try {
+    if (typeof globalThis.MouseEvent === "function") {
+      elNode.dispatchEvent(new globalThis.MouseEvent("mousedown", opts));
+      elNode.dispatchEvent(new globalThis.MouseEvent("mouseup", opts));
+    }
+  } catch {}
+  elNode.click();
+}
+
+function dismissFloatingMenus(doc) {
+  const esc = makeKeyEvent("keydown", "Escape", "Escape", false);
+  if (esc) {
+    const target = doc.activeElement || doc.body;
+    target?.dispatchEvent?.(esc);
+  }
+}
+
+function findMentionChipNode(editor, name) {
+  const norm = normalizeConnectorName(name).toLowerCase();
+  if (!editor || !norm) return null;
+  const candidates = editor.querySelectorAll?.(
+    '[contenteditable="false"], [data-mention], [data-extension-name], [class*="mention"], [class*="chip"], span'
+  );
+  if (!candidates) return null;
+  let best = null;
+  for (const node of candidates) {
+    const tag = node.tagName?.toLowerCase();
+    const isNonEditable = node.getAttribute?.("contenteditable") === "false";
+    if ((tag === "p" || tag === "div") && !isNonEditable) continue;
+    const text = normalizeConnectorName(node.textContent || node.getAttribute?.("data-extension-name") || "").toLowerCase();
+    if (text !== norm) continue;
+    best = node;
+    // 向上取完整的 inline blot 包装（如 Quill 外层 span），避免留下空的不可编辑外壳
+    let cur = node;
+    while (cur.parentElement && cur.parentElement !== editor) {
+      const p = cur.parentElement;
+      const pTag = p.tagName?.toLowerCase();
+      if ((pTag === "p" || pTag === "div") && p.getAttribute?.("contenteditable") !== "false") break;
+      const pText = normalizeConnectorName(p.textContent || "").toLowerCase();
+      if (pText !== norm) break;
+      cur = p;
+    }
+    return cur;
+  }
+  return best;
+}
+
+export function deactivateGeminiConnector({ doc = document, pillEl = null, targetName = "" } = {}) {
+  const editor = findComposerEditor(doc, pillEl);
+  const wanted = normalizeConnectorName(targetName);
+  if (!editor || !wanted) {
+    return { status: "deactivated", removedFromEditor: false, name: wanted };
+  }
+  if (!hasConnectorMentionInEditor(editor, wanted)) {
+    return { status: "deactivated", removedFromEditor: false, name: wanted };
+  }
+
+  if (editor.tagName === "TEXTAREA" || editor.tagName === "INPUT") {
+    const escaped = wanted.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const nextVal = String(editor.value ?? "")
+      .replace(new RegExp(`\\s*\\ufeff${escaped}\\ufeff\\s*`, "gi"), " ")
+      .replace(/^\s+|\s+$/g, "");
+    editor.value = nextVal;
+    const inp = makeInputEvent("input", "deleteContentBackward", null);
+    if (inp) editor.dispatchEvent(inp);
+    return { status: "deactivated", removedFromEditor: true, name: wanted };
+  }
+
+  editor.focus?.();
+  let removed = false;
+  for (let guard = 0; guard < 6; guard++) {
+    const chip = findMentionChipNode(editor, wanted);
+    if (!chip) break;
+    removed = true;
+    const sel = globalThis.getSelection?.() || doc.defaultView?.getSelection?.();
+    let deletedByExec = false;
+    if (sel && typeof doc.createRange === "function" && typeof doc.execCommand === "function") {
+      try {
+        const range = doc.createRange();
+        range.selectNode(chip);
+        // 若芯片前后紧邻多余分隔空格（如「文字 <芯片> 」），一并收掉避免留下孤立空格
+        const nextSib = chip.nextSibling;
+        const prevSib = chip.previousSibling;
+        if (nextSib && nextSib.nodeType === 3 && /^\s/.test(String(nextSib.nodeValue || ""))) {
+          range.setEnd(nextSib, 1);
+        }
+        if (prevSib && prevSib.nodeType === 3 && /\s$/.test(String(prevSib.nodeValue || ""))) {
+          const prevVal = String(prevSib.nodeValue || "");
+          if (prevVal.length > 0 && (!nextSib || !String(nextSib.nodeValue || "").trim())) {
+            range.setStart(prevSib, prevVal.length - 1);
+          }
+        }
+        sel.removeAllRanges();
+        sel.addRange(range);
+        deletedByExec = Boolean(doc.execCommand("delete", false));
+      } catch {
+        deletedByExec = false;
+      }
+    }
+    if (!deletedByExec || chip.isConnected) {
+      const nextSib = chip.nextSibling;
+      chip.remove();
+      if (nextSib && nextSib.nodeType === 3) {
+        const cleaned = String(nextSib.nodeValue || "").replace(/^[\u200b-\u200d\ufeff]*\s?/, "");
+        if (cleaned) nextSib.nodeValue = cleaned;
+        else nextSib.remove();
+      }
+      const inp = makeInputEvent("input", "deleteContentBackward", null);
+      if (inp) editor.dispatchEvent(inp);
+    }
+  }
+
+  // 清理残留的纯零宽字符或芯片删除后遗留的孤立空白，方便恢复占位提示
+  const escaped = wanted.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const rawAfter = getEditorPlainText(editor);
+  if (rawAfter.toLowerCase().includes(`\ufeff${wanted.toLowerCase()}\ufeff`)) {
+    const block = findLastEditableBlock(editor) || editor;
+    for (const ch of [...(block.childNodes || [])]) {
+      if (ch.nodeType === 3 && String(ch.nodeValue || "").toLowerCase().includes(`\ufeff${wanted.toLowerCase()}\ufeff`)) {
+        const cleaned = String(ch.nodeValue).replace(new RegExp(`\\s*\\ufeff${escaped}\\ufeff\\s*`, "gi"), " ").trim();
+        if (cleaned) ch.nodeValue = cleaned;
+        else ch.remove();
+        removed = true;
+      }
+    }
+    const inp = makeInputEvent("input", "deleteContentBackward", null);
+    if (inp) editor.dispatchEvent(inp);
+  }
+
+  // 若清空后仅剩空白空格且无其他芯片，顺手删空让 Quill 恢复空态 placeholder
+  const plainNow = getEditorPlainText(editor).replace(/[\u200b-\u200d\ufeff]/g, "");
+  if (plainNow.length > 0 && plainNow.trim().length === 0 && typeof doc.execCommand === "function") {
+    try {
+      doc.execCommand("selectAll", false);
+      doc.execCommand("delete", false);
+    } catch {}
+  }
+
+  moveCaretToEnd(editor, doc);
+  return { status: "deactivated", removedFromEditor: removed, name: wanted };
+}
+
+export async function activateGeminiConnector({
+  doc = document,
+  pillEl = null,
+  targetName = "",
+  timeoutMs = 1500,
+  pollMs = 16,
+} = {}) {
+  const editor = findComposerEditor(doc, pillEl);
+  if (!editor) {
+    return { status: "no_editor" };
+  }
+  const wanted = normalizeConnectorName(targetName);
+  if (wanted && hasConnectorMentionInEditor(editor, wanted)) {
+    moveCaretToEnd(editor, doc);
+    return { status: "already_active", name: wanted };
+  }
+
+  // 若当前 @ 菜单本来就已经打开，直接复用选目标，无需重复插 '@'，也不隐藏用户主动打开的菜单
+  let menu = extractConnectorMenuCandidates(doc);
+  let inserted = { method: "reused", insertedText: "" };
+  const rootEl = doc.documentElement;
+  let suppressedOverlay = false;
+
+  try {
+    if (menu.all.length === 0) {
+      // 若页面上有残留的无关菜单（如「上传和工具」子菜单），先发 Escape 关闭避免遮挡 @ 列表
+      const openMenus = [...doc.querySelectorAll('[role="menu"]')].filter(isElementVisibleForMention);
+      if (openMenus.length > 0) {
+        dismissFloatingMenus(doc);
+        await new Promise((r) => setTimeout(r, 36));
+      }
+
+      // 静默隐身即将弹出的原生 @ 菜单（保持真实几何与可点击性，仅肉眼 opacity:0 零闪烁）
+      if (rootEl?.setAttribute) {
+        rootEl.setAttribute("data-gb-activating-mention", "1");
+        suppressedOverlay = true;
+      }
+
+      // 先点击并聚焦输入框，等一帧让焦点完全脱离 Shadow DOM 按钮、Quill/Angular 激活编辑态
+      editor.click?.();
+      editor.focus?.();
+      await new Promise((r) => setTimeout(r, 50));
+
+      // 若输入框草稿里本来就残留了末尾孤立的 '@'（或 '@@'），先清理干净再重新触发，避免拼成 '@ @'
+      const existingText = getEditorPlainText(editor);
+      const trailingAtMatch = existingText.match(/(?:^|\s)(@+)$/);
+      if (trailingAtMatch) {
+        const staleSuffix = trailingAtMatch[1];
+        revertAtTrigger(editor, doc, staleSuffix);
+        await new Promise((r) => setTimeout(r, 25));
+      }
+
+      inserted = insertAtTrigger(editor, doc);
+
+      const startedAt = Date.now();
+      const deadline = startedAt + timeoutMs;
+      let poked = false;
+      while (Date.now() <= deadline) {
+        menu = extractConnectorMenuCandidates(doc);
+        if (menu.all.length > 0) break;
+        if (!poked && Date.now() - startedAt >= 240) {
+          poked = true;
+          if (getEditorPlainText(editor).endsWith("@")) {
+            moveCaretToEnd(editor, doc);
+            fireAtMentionPoke(editor, doc);
+          }
+        }
+        await new Promise((r) => setTimeout(r, pollMs));
+      }
+    }
+
+    if (menu.all.length === 0) {
+      if (inserted.insertedText) revertAtTrigger(editor, doc, inserted.insertedText);
+      dismissFloatingMenus(doc);
+      return { status: "menu_timeout" };
+    }
+
+    const wantedLower = wanted.toLowerCase();
+    let matched = null;
+    let autoDetected = false;
+
+    if (wantedLower) {
+      matched =
+        menu.apps.find((it) => it.name.toLowerCase() === wantedLower) ||
+        menu.all.find((it) => it.name.toLowerCase() === wantedLower) ||
+        menu.customApps.find((it) => it.name.toLowerCase().includes(wantedLower)) ||
+        null;
+    }
+
+    if (!matched) {
+      if (menu.customApps.length === 1) {
+        matched = menu.customApps[0];
+        autoDetected = true;
+      } else if (menu.customApps.length > 1) {
+        if (inserted.insertedText) revertAtTrigger(editor, doc, inserted.insertedText);
+        dismissFloatingMenus(doc);
+        return {
+          status: "needs_choice",
+          candidates: menu.customApps.map((it) => it.name),
+        };
+      } else {
+        if (inserted.insertedText) revertAtTrigger(editor, doc, inserted.insertedText);
+        dismissFloatingMenus(doc);
+        return {
+          status: "not_found",
+          wanted,
+          availableApps: menu.apps.map((it) => it.name),
+        };
+      }
+    }
+
+    dispatchSafeClick(matched.el);
+    // 等待官方菜单彻底卸载再摘除透明遮罩，避免收尾闪出一帧残影
+    const closeDeadline = Date.now() + 180;
+    while (Date.now() < closeDeadline) {
+      if (!matched.el.isConnected || extractConnectorMenuCandidates(doc).all.length === 0) break;
+      await new Promise((r) => setTimeout(r, 16));
+    }
+    await new Promise((r) => setTimeout(r, 20));
+    moveCaretToEnd(editor, doc);
+
+    return {
+      status: "activated",
+      name: matched.name,
+      autoDetected,
+    };
+  } finally {
+    if (suppressedOverlay && rootEl?.removeAttribute) {
+      rootEl.removeAttribute("data-gb-activating-mention");
+    }
+  }
+}
+
+export function pickAutoWebConsentButton(buttons) {
+  return buttons?.persistentEl || buttons?.unspecifiedEl || buttons?.onceEl || null;
+}
+
+function normalizeConsentSource(text) {
+  return String(text ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+}
+
+export function isBridgeConsentCard(card, allowedNames = []) {
+  if (!card) return false;
+  const source = normalizeConsentSource(card.source);
+  if (!source) return false;
+  const allowed = (Array.isArray(allowedNames) ? allowedNames : [allowedNames])
+    .map(normalizeConsentSource)
+    .filter(Boolean);
+  return allowed.length > 0 && allowed.includes(source);
+}
+
+const USER_MESSAGE_SELECTOR =
+  'user-query, user-query-content, .user-query-container, .query-text, .msg-user, [data-message-author-role="user"]';
+const MODEL_REPLY_SELECTOR =
+  'model-response, message-content, .model-response-text, .msg-model, [data-message-author-role="model"], [data-message-author-role="assistant"]';
+
+export function isCodeInModelReply(codeEl) {
+  if (!codeEl || typeof codeEl.closest !== "function") return false;
+  if (codeEl.closest(USER_MESSAGE_SELECTOR)) return false;
+  return Boolean(codeEl.closest(MODEL_REPLY_SELECTOR));
+}
+
+const POSIX_ROOT_PREFIX_RE =
+  /^\/(home|mnt|Users|tmp|var|opt|srv|media|run|workspace|workspaces|projects|data|etc|usr|root|Volumes)\//;
+const WINDOWS_ABS_PATH_RE = /^[a-zA-Z]:[\\/][^<>:"|?*\r\n]+$/;
+const URL_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:(?:\/\/|mailto:|data:)/i;
+const SHELL_META_RE = /[|&;<>`$]/;
+const LINE_SUFFIX_RE = /(?::\d+(?:[-:]\d+)?|#L\d+(?:-L?\d+)?)$/;
+const REL_FILE_EXT_RE = /\.[a-zA-Z0-9]{1,10}$/;
+const KNOWN_ROOT_FILE_RE =
+  /^(README|LICENSE|CHANGELOG|Makefile|Dockerfile|Gemfile|Procfile|SKILL)(\.[a-zA-Z0-9]+)?$|^[a-zA-Z0-9._-]+\.(md|txt|json|jsonc|ya?ml|toml|ini|env|sh|ps1|bat|py|js|mjs|cjs|ts|tsx|jsx|css|scss|html|xml|svg|png|jpe?g|webp|gif|mp4|mov|mp3|wav|pdf|gd|tscn|tres|cfg|lock|sql|rs|go|java|c|cpp|h|hpp)$/i;
+const REL_DIR_PREFIX_RE =
+  /^(?:\.[\\/]|(?:src|docs|backend|frontend|extension|plugins|scripts|skills|tests?|assets|public|components|pages|lib|app|config|dist|out|build|packages|remotion-promo|voiceover)[\\/])/i;
+const DOMAIN_LIKE_RE = /^(?:[a-z0-9-]+\.)+(?:com|org|net|io|dev|ai|app|gov|edu|cn|co|me|local|invalid|example)$/i;
+
+export function extractRevealableLocalPath(rawText, { projects = [], hasWorkspace = false } = {}) {
+  const trimmed = String(rawText ?? "").trim();
+  if (!trimmed || trimmed.length > 512) return null;
+  if (/[\r\n\t\0]/.test(trimmed)) return null;
+  if (URL_SCHEME_RE.test(trimmed)) return null;
+  if (SHELL_META_RE.test(trimmed)) return null;
+  if (trimmed.startsWith("-") || trimmed.startsWith("//") || trimmed.startsWith("\\\\")) return null;
+
+  const candidate = trimmed.replace(LINE_SUFFIX_RE, "");
+  if (!candidate || candidate === "/" || candidate === "." || candidate === "..") return null;
+
+  if (WINDOWS_ABS_PATH_RE.test(candidate)) {
+    return candidate;
+  }
+
+  if (candidate.startsWith("/")) {
+    const projectRoots = (Array.isArray(projects) ? projects : [])
+      .map((p) => String(p?.path ?? "").replace(/\/+$/, ""))
+      .filter((p) => p.startsWith("/") && p.length > 1);
+    if (projectRoots.some((root) => candidate === root || candidate.startsWith(`${root}/`))) {
+      return candidate;
+    }
+    if (POSIX_ROOT_PREFIX_RE.test(candidate)) {
+      return candidate;
+    }
+    if (/^\/[^/\s]+\/[^/\s]+\.[a-zA-Z0-9]{1,10}$/.test(candidate)) {
+      return candidate;
+    }
+    return null;
+  }
+
+  if (!hasWorkspace) return null;
+  if (candidate.startsWith("../") || candidate.startsWith("..\\") || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(candidate)) {
+    return null;
+  }
+  if (candidate.includes("://") || candidate.includes("()")) return null;
+
+  const hasSep = candidate.includes("/") || candidate.includes("\\");
+  if (hasSep) {
+    if (/\s{2,}/.test(candidate)) return null;
+    const segments = candidate.split(/[\\/]/).filter(Boolean);
+    if (segments.length === 0) return null;
+    const first = segments[0];
+    const last = segments[segments.length - 1];
+    if (/\s/.test(first) && !REL_FILE_EXT_RE.test(last)) return null;
+    if (REL_FILE_EXT_RE.test(last) || candidate.endsWith("/") || candidate.endsWith("\\") || REL_DIR_PREFIX_RE.test(candidate)) {
+      return candidate;
+    }
+    return null;
+  }
+
+  if (!/\s/.test(candidate) && !DOMAIN_LIKE_RE.test(candidate) && KNOWN_ROOT_FILE_RE.test(candidate)) {
+    return candidate;
+  }
+  return null;
+}
+
 export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode = "closed" }) {
   const state = {
     theme,
@@ -2591,6 +3476,14 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
 
     // 是否自动跳过网页自带确认小卡
     skipWebConsent: false,
+    // Gemini 网页 @ 菜单挂载的目标 MCP 连接名称（空字符串表示回退至 transport.defaultConnectorName）
+    connectorName: "",
+    connectorNameDraft: "",
+    activatingConnector: false,
+    connectorDraftActive: false, // 当前输入框内是否实时挂载着目标芯片
+    activatedChatPaths: new Set(), // 当前已挂载过工具的会话路径
+    pendingHomeActivatedAt: 0, // 首页激活后等待首条消息跳转到具体会话时承接状态
+    connectorPicker: null, // { candidates: string[], draft: string, error: string } | null
     detectedConsentCards: [],
     handledCardEls: new WeakSet(),
     revealedCardEls: new WeakSet(), // 用户主动点「显示原卡」时临时解除隐藏
@@ -2640,7 +3533,64 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     });
   }
 
-  // 注入轻量接管隐藏样式：被正上方流光卡片接管的原卡直接不占位置，点击瞬间离屏实体盒确保事件生效
+  const defaultConnectorName = normalizeConnectorName(transport.defaultConnectorName || "Gemini Bridge") || "Gemini Bridge";
+  state.connectorNameDraft = defaultConnectorName;
+
+  function effectiveConnectorName() {
+    return normalizeConnectorName(state.connectorName) || defaultConnectorName;
+  }
+
+  function setConnectorName(nextName) {
+    const cleaned = normalizeConnectorName(nextName);
+    state.connectorName = cleaned;
+    state.connectorNameDraft = cleaned || defaultConnectorName;
+    if (typeof transport.setConnectorName === "function") {
+      Promise.resolve(transport.setConnectorName(cleaned)).catch(() => {});
+    } else if (transport.mode !== "extension") {
+      try {
+        localStorage.setItem("gemini_bridge_connector_name", cleaned);
+      } catch {}
+    }
+  }
+
+  let unsubConnectorStorage = null;
+  if (typeof transport.getConnectorName === "function") {
+    Promise.resolve(transport.getConnectorName())
+      .then((saved) => {
+        if (destroyed) return;
+        const cleaned = normalizeConnectorName(saved);
+        if (cleaned !== state.connectorName) {
+          state.connectorName = cleaned;
+          state.connectorNameDraft = cleaned || defaultConnectorName;
+          scanWebConsent();
+          renderTop();
+          renderBottom();
+        }
+      })
+      .catch(() => {});
+  } else if (transport.mode !== "extension") {
+    try {
+      const saved = normalizeConnectorName(localStorage.getItem("gemini_bridge_connector_name") || "");
+      state.connectorName = saved;
+      state.connectorNameDraft = saved || defaultConnectorName;
+    } catch {}
+  }
+  if (typeof transport.onConnectorNameChange === "function") {
+    unsubConnectorStorage = transport.onConnectorNameChange((nextVal) => {
+      if (destroyed) return;
+      const cleaned = normalizeConnectorName(nextVal);
+      if (cleaned === state.connectorName) return;
+      state.connectorName = cleaned;
+      state.connectorNameDraft = cleaned || defaultConnectorName;
+      scanWebConsent();
+      renderTop();
+      renderBottom();
+    });
+  }
+
+  // 注入轻量接管隐藏样式：被正上方流光卡片接管的原卡直接不占位置，点击瞬间离屏实体盒确保事件生效；
+  // 一键激活工具期间临时静默隐藏原生 @ 菜单（保留几何与点击性，肉眼零闪烁）；
+  // 回复内本机路径旁轻量「打开位置」小图标按钮样式（深浅色通用，不干扰正文选中复制）
   let hijackStyle = document.getElementById("gemini-bridge-hijack-style");
   if (!hijackStyle) {
     hijackStyle = document.createElement("style");
@@ -2648,7 +3598,16 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     hijackStyle.textContent =
       '[data-gb-hijacked="1"]{display:none !important;}' +
       '[data-gb-hijacked="clicking"]{position:fixed !important;left:-9999px !important;top:-9999px !important;opacity:0 !important;pointer-events:none !important;}' +
-      '[data-gb-chat-scroller="1"]::after{content:"";display:block;width:100%;height:var(--gb-chat-clearance,0px);flex:0 0 auto;pointer-events:none;}';
+      '[data-gb-chat-scroller="1"]::after{content:"";display:block;width:100%;height:var(--gb-chat-clearance,0px);flex:0 0 auto;pointer-events:none;}' +
+      '[data-gb-activating-mention="1"] .cdk-overlay-container,[data-gb-activating-mention="1"] .cdk-overlay-pane,[data-gb-activating-mention="1"] [role="menu"],[data-gb-activating-mention="1"] [role="listbox"]{opacity:0 !important;pointer-events:none !important;transition:none !important;animation:none !important;}' +
+      '.gb-path-reveal-btn{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;width:19px;height:19px;margin:0 2px 0 4px;padding:0;border-radius:5px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);background:color-mix(in srgb,currentColor 7%,transparent);color:inherit;opacity:.68;cursor:pointer;line-height:1;transition:opacity .15s ease,background-color .15s ease,border-color .15s ease,color .15s ease,transform .12s ease;}' +
+      '.gb-path-reveal-btn:hover{opacity:1;color:#3367e8;border-color:rgba(51,103,232,.48);background:rgba(51,103,232,.14);}' +
+      '.gb-path-reveal-btn:active{transform:scale(.94);}' +
+      '.gb-path-reveal-btn[data-state="busy"]{opacity:.48;cursor:wait;}' +
+      '.gb-path-reveal-btn[data-state="ok"]{opacity:1;color:#1ea362;border-color:rgba(30,163,98,.48);background:rgba(30,163,98,.14);}' +
+      '.gb-path-reveal-btn[data-state="error"]{opacity:1;color:#d93829;border-color:rgba(217,56,41,.48);background:rgba(217,56,41,.14);}' +
+      '.gb-path-reveal-toast{position:fixed;z-index:2147483645;max-width:340px;padding:6px 10px;border-radius:8px;font-size:12px;line-height:1.4;font-family:system-ui,-apple-system,sans-serif;color:#fff;background:rgba(20,24,33,.92);border:1px solid rgba(255,255,255,.14);box-shadow:0 8px 24px rgba(0,0,0,.28);pointer-events:none;}' +
+      '.gb-path-reveal-toast[data-tone="error"]{background:rgba(166,34,26,.95);border-color:rgba(255,180,170,.3);}';
     (document.head || document.documentElement).append(hijackStyle);
   }
 
@@ -2769,6 +3728,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     state.projectMenuOpen = false;
     state.riskConfirm = null;
     state.workspaceAddForm = null;
+    state.connectorPicker = null;
     const shouldSmoothCollapse = Boolean(
       lastIsHomeMode && !islandHovered && !state.islandExpanded && !cachedFound?.explicit && !shuttleState.active
     );
@@ -2776,7 +3736,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       state.islandExpanded = true;
       renderAll();
       requestAnimationFrame(() => {
-        if (!destroyed && !islandHovered && !state.drawerTab) setIslandExpanded(false);
+        if (!destroyed && !islandHovered && !state.drawerTab && !state.connectorPicker) setIslandExpanded(false);
       });
       return;
     }
@@ -2794,10 +3754,154 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     state.projectMenuOpen = false;
     state.riskConfirm = null;
     state.workspaceAddForm = null;
+    state.connectorPicker = null;
     if (tab === "records") {
       refreshAll(false, true);
     }
     renderAll();
+  }
+
+  const ACTIVATED_PATHS_KEY = "gemini_bridge_activated_paths_v1";
+  try {
+    const rawPaths = globalThis.sessionStorage?.getItem(ACTIVATED_PATHS_KEY);
+    if (rawPaths) {
+      const parsed = JSON.parse(rawPaths);
+      if (Array.isArray(parsed)) {
+        for (const p of parsed) {
+          if (typeof p === "string" && p.startsWith("/")) state.activatedChatPaths.add(p);
+        }
+      }
+    }
+  } catch {}
+
+  function persistActivatedPaths() {
+    try {
+      const arr = [...state.activatedChatPaths].slice(-50);
+      globalThis.sessionStorage?.setItem(ACTIVATED_PATHS_KEY, JSON.stringify(arr));
+    } catch {}
+  }
+
+  function markChatPathActivated(pathname) {
+    if (!pathname || isHomeUrlPath(pathname)) return;
+    if (!state.activatedChatPaths.has(pathname)) {
+      state.activatedChatPaths.add(pathname);
+      persistActivatedPaths();
+    }
+  }
+
+  function unmarkChatPathActivated(pathname) {
+    if (!pathname) return;
+    if (state.activatedChatPaths.delete(pathname)) {
+      persistActivatedPaths();
+    }
+  }
+
+  function isConnectorActiveNow() {
+    if (state.connectorDraftActive) return true;
+    const curPath = location.pathname || "/";
+    if (!isHomeUrlPath(curPath) && state.activatedChatPaths.has(curPath)) return true;
+    return false;
+  }
+
+  function syncConnectorActiveState(triggerRender = true) {
+    const prev = isConnectorActiveNow();
+    const editor = findComposerEditor(document, cachedFound?.pill || null);
+    const inDraft = Boolean(editor && hasConnectorMentionInEditor(editor, effectiveConnectorName()));
+    state.connectorDraftActive = inDraft;
+    if (inDraft) {
+      const curPath = location.pathname || "/";
+      if (isHomeUrlPath(curPath)) {
+        state.pendingHomeActivatedAt = Date.now();
+      } else {
+        markChatPathActivated(curPath);
+      }
+    }
+    const next = isConnectorActiveNow();
+    if (triggerRender && next !== prev) {
+      renderBottom();
+    }
+    return next;
+  }
+
+  function triggerDeactivateConnector() {
+    const targetName = effectiveConnectorName();
+    const curPath = location.pathname || "/";
+    const res = deactivateGeminiConnector({
+      doc: document,
+      pillEl: cachedFound?.pill || findComposerPill(document)?.pill || null,
+      targetName,
+    });
+    state.connectorDraftActive = false;
+    state.pendingHomeActivatedAt = 0;
+    unmarkChatPathActivated(curPath);
+    state.connectorPicker = null;
+    showToast(
+      res.removedFromEditor ? `已取消激活并移除「${targetName}」` : `已取消激活「${targetName}」`,
+      "info"
+    );
+    renderAll();
+    return res;
+  }
+
+  async function triggerActivateConnector(overrideName = "") {
+    if (state.activatingConnector) return { status: "busy" };
+    const targetName = normalizeConnectorName(overrideName) || effectiveConnectorName();
+    state.activatingConnector = true;
+    state.connectorPicker = null;
+    renderBottom();
+    renderTop();
+    try {
+      const res = await activateGeminiConnector({
+        doc: document,
+        pillEl: cachedFound?.pill || findComposerPill(document)?.pill || null,
+        targetName,
+      });
+      if (destroyed) return res;
+      if (res.status === "activated" || res.status === "already_active") {
+        if (res.autoDetected && res.name) {
+          setConnectorName(res.name);
+        }
+        state.connectorDraftActive = true;
+        const curPath = location.pathname || "/";
+        if (isHomeUrlPath(curPath)) {
+          state.pendingHomeActivatedAt = Date.now();
+        } else {
+          markChatPathActivated(curPath);
+        }
+        if (res.status === "already_active") {
+          showToast(`当前输入框已挂载「${res.name}」，可直接发送`, "ok");
+        } else if (res.autoDetected) {
+          showToast(`已自动识别并激活「${res.name}」（已记住）`, "ok");
+        } else {
+          showToast(`已激活「${res.name}」，可直接提问`, "ok");
+        }
+      } else if (res.status === "needs_choice") {
+        state.connectorPicker = {
+          candidates: res.candidates || [],
+          draft: effectiveConnectorName(),
+          error: "",
+        };
+        showToast("检测到多个自定义连接，请点选一次以记住", "info");
+      } else if (res.status === "no_editor") {
+        showToast("未找到 Gemini 输入框，请先切到对话输入区域", "error");
+      } else if (res.status === "menu_timeout") {
+        showToast("未能唤起 Gemini @ 菜单，请先点一下输入框后再试", "error");
+      } else {
+        state.connectorPicker = {
+          candidates: [],
+          draft: effectiveConnectorName(),
+          error: `菜单中未找到「${targetName}」，请确认已在 Gemini 关联本机 MCP，或在下方核对连接名称。`,
+        };
+      }
+      return res;
+    } catch (err) {
+      if (!destroyed) showToast(err?.message || "激活工具失败", "error");
+      return { status: "error", message: err?.message || "" };
+    } finally {
+      if (destroyed) return;
+      state.activatingConnector = false;
+      renderAll();
+    }
   }
 
   function canAddWorkspace(dash = state.dashboard) {
@@ -3050,10 +4154,11 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     const mcpSignal = getActiveMcpSignal();
     const active = activeApprovals();
     return Boolean(
-      mcpSignal.active ||
+      (mcpSignal.active && !mcpSignal.passiveGlow) ||
         active.length > 0 ||
         state.detectedConsentCards.length > 0 ||
-        state.drawerTab
+        state.drawerTab ||
+        state.connectorPicker
     );
   }
 
@@ -3413,8 +4518,26 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     const curPath = location.pathname || "/";
     const pathChanged = curPath !== lastPathname;
     if (pathChanged) {
+      const prevPath = lastPathname;
+      const prevActivated = isConnectorActiveNow();
       lastPathname = curPath;
       forceRescan = true;
+      // 首页激活工具后发出首条消息跳进具体对话时，自动将该会话记为已激活
+      if (
+        isHomeUrlPath(prevPath) &&
+        !isHomeUrlPath(curPath) &&
+        state.pendingHomeActivatedAt > 0 &&
+        Date.now() - state.pendingHomeActivatedAt < 10 * 60 * 1000
+      ) {
+        markChatPathActivated(curPath);
+        state.pendingHomeActivatedAt = 0;
+      } else if (isHomeUrlPath(curPath)) {
+        state.pendingHomeActivatedAt = 0;
+      }
+      const nextActivated = syncConnectorActiveState(false);
+      if (nextActivated !== prevActivated) {
+        renderBottom(true);
+      }
     }
 
     // 低频同步主题与弹窗层 z-index（至多 1.5 秒查一次，绝不在 rAF 中反复调 getComputedStyle）
@@ -4844,7 +5967,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
                 el("div", { class: "gb-switch-title", text: "自动跳过网页自带的权限小卡片" }),
                 el("div", {
                   class: "gb-switch-sub",
-                  text: "开启后自动跳过 Gemini 网页自带的云端确认弹窗",
+                  text: "仅对当前本机连接自动点「始终允许」，其他云端应用仍保留网页确认，本机写入和命令仍由本机审批",
                 }),
               ]),
             ]),
@@ -5040,6 +6163,49 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
               footActions,
             ])
           );
+
+          // Gemini 网页 @ 菜单挂载的目标连接名称（供「激活工具」按钮精准选中）
+          const connInput = el("input", {
+            type: "text",
+            class: "gb-ws-input",
+            value: state.connectorNameDraft,
+            placeholder: `默认：${defaultConnectorName}`,
+            "aria-label": "Gemini 网页连接名称",
+            "data-field": "connector-name",
+          });
+          connInput.addEventListener("input", () => {
+            state.connectorNameDraft = connInput.value;
+          });
+          const saveConnectorName = () => {
+            const next = normalizeConnectorName(connInput.value);
+            setConnectorName(next);
+            showToast(`已保存连接名「${effectiveConnectorName()}」`, "ok");
+            renderAll();
+          };
+          connInput.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter") {
+              ev.preventDefault();
+              saveConnectorName();
+            }
+          });
+          const connSaveBtn = el("button", {
+            type: "button",
+            class: "gb-btn-ghost",
+            "data-action": "save-connector-name",
+            text: "保存",
+          });
+          connSaveBtn.addEventListener("click", saveConnectorName);
+
+          const connectorBox = el("div", { class: "gb-box", "data-section": "connector-name" }, [
+            el("h4", { class: "gb-box-title", text: "网页一键激活 · Gemini 连接名称" }),
+            el("div", { class: "gb-connector-inline-form" }, [connInput, connSaveBtn]),
+            el("div", {
+              style: "font-size:11.5px;color:var(--ink-muted);margin-top:6px;line-height:1.45;",
+              text: `点击灵动岛「激活工具」时在 @ 菜单中自动选中该连接（留空则默认「${defaultConnectorName}」，仅单个自定义连接时也可自动识别）。`,
+            }),
+          ]);
+          adv.append(connectorBox);
+
           body.append(adv);
         }
       }
@@ -5325,11 +6491,99 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     return card;
   }
 
+  function renderConnectorPickerCard() {
+    const picker = state.connectorPicker;
+    if (!picker) return null;
+
+    const closeBtn = el("button", { type: "button", class: "gb-mini-btn", title: "关闭 (Esc)", "aria-label": "关闭" }, [
+      svgIcon("close", 14),
+    ]);
+    closeBtn.addEventListener("click", () => {
+      state.connectorPicker = null;
+      renderAll();
+    });
+
+    const card = el("div", { class: "gb-connector-picker", "data-card": "connector-picker" }, [
+      el("div", { class: "gb-connector-picker-head" }, [
+        el("span", { class: "gb-connector-picker-title" }, [
+          svgIcon("plug", 14),
+          el("span", {
+            text: picker.candidates.length > 0 ? "选择要激活的 Gemini 连接" : "核对 Gemini 连接名称",
+          }),
+        ]),
+        closeBtn,
+      ]),
+    ]);
+
+    if (picker.error) {
+      card.append(el("p", { class: "gb-connector-picker-sub", style: "color:var(--warn);", text: picker.error }));
+    } else {
+      card.append(
+        el("p", {
+          class: "gb-connector-picker-sub",
+          text: "在 @ 菜单中发现了多个自定义连接，点选一次即可记住并在以后一键激活：",
+        })
+      );
+    }
+
+    if (picker.candidates.length > 0) {
+      const chips = el("div", { class: "gb-connector-chips" });
+      for (const name of picker.candidates) {
+        const chipBtn = el("button", {
+          type: "button",
+          class: "gb-connector-chip",
+          "data-connector-choice": name,
+          text: name,
+        });
+        chipBtn.addEventListener("click", () => {
+          setConnectorName(name);
+          triggerActivateConnector(name);
+        });
+        chips.append(chipBtn);
+      }
+      card.append(chips);
+    }
+
+    const input = el("input", {
+      type: "text",
+      class: "gb-ws-input",
+      value: picker.draft ?? effectiveConnectorName(),
+      placeholder: `输入你在 Gemini 中起的名字（默认 ${defaultConnectorName}）`,
+      "aria-label": "自定义连接名称",
+      "data-field": "connector-picker-name",
+    });
+    input.addEventListener("input", () => {
+      if (state.connectorPicker) state.connectorPicker.draft = input.value;
+    });
+    const applyCustom = () => {
+      const next = normalizeConnectorName(input.value);
+      setConnectorName(next);
+      triggerActivateConnector(effectiveConnectorName());
+    };
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        applyCustom();
+      }
+    });
+    const confirmBtn = el("button", {
+      type: "button",
+      class: "gb-btn-primary",
+      "data-action": "confirm-connector-name",
+      text: "保存并激活",
+    });
+    confirmBtn.addEventListener("click", applyCustom);
+    card.append(el("div", { class: "gb-connector-inline-form" }, [input, confirmBtn]));
+    return card;
+  }
+
   function renderTop() {
     const stack = el("div", { class: "gb-stack" });
     if (state.toast) {
       stack.append(el("div", { class: "gb-toast", "data-tone": state.toast.tone, text: state.toast.text }));
     }
+    const pickerNode = renderConnectorPickerCard();
+    if (pickerNode) stack.append(pickerNode);
     const drawerNode = renderDrawer();
     if (drawerNode) stack.append(drawerNode);
     const approvalNode = renderApprovalCard();
@@ -5467,7 +6721,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       };
     }
 
-    // 5) 自动放行的近期 MCP 调用余韵脉冲（4.8 秒）或后台运行中任务
+    // 5) 自动放行的近期 MCP 调用余韵脉冲（4.8 秒）或工具刚刚激活的流光脉冲
     if (state.recentMcpCall && Date.now() < state.recentMcpCall.until) {
       return {
         active: true,
@@ -5489,6 +6743,17 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       }
     }
 
+    // 6) 当前会话或输入框处于「已激活」状态：外圈流光持续轻柔流转（未激活则不转；真正调用工具时上方分支自动加速）
+    if (isConnectorActiveNow()) {
+      return {
+        active: true,
+        mode: "pending",
+        risk: "normal",
+        label: null,
+        passiveGlow: true,
+      };
+    }
+
     return { active: false, mode: "idle", risk: "normal", label: null };
   }
 
@@ -5506,6 +6771,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     const mcpSignal = getActiveMcpSignal();
     const hasPoppedCard = Boolean(
       state.drawerTab ||
+        state.connectorPicker ||
         (active.length > 0 && !state.cardMinimized) ||
         (state.detectedConsentCards.length > 0 && !state.webCardMinimized)
     );
@@ -5521,10 +6787,11 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     const islandMode = !cachedFound?.explicit && lastIsHomeMode;
     const visualIsland = shuttleState.active && shuttleState.holdFrames > 0 ? !shuttleState.targetIsHome : islandMode;
     const hasUrgentIslandActivity = Boolean(
-      mcpSignal.active ||
+      (mcpSignal.active && !mcpSignal.passiveGlow) ||
         active.length > 0 ||
         state.detectedConsentCards.length > 0 ||
-        state.drawerTab
+        state.drawerTab ||
+        state.connectorPicker
     );
     const isShuttleReturning = Boolean(
       shuttleState.active &&
@@ -5636,6 +6903,33 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
 
     const right = el("div", { class: "gb-bar-right" });
     if (svcState === "ready" && !needsPair) {
+      const isActivated = isConnectorActiveNow();
+      const targetConnName = effectiveConnectorName();
+      const activateBtn = el(
+        "button",
+        {
+          type: "button",
+          class: "gb-bar-btn",
+          "data-action": "activate-connector",
+          "data-tone": isActivated ? "ok" : "cobalt",
+          "data-activated": String(isActivated),
+          disabled: state.activatingConnector,
+          title: isActivated
+            ? `「${targetConnName}」已激活（点击取消激活并移除输入框工具芯片）`
+            : `把「${targetConnName}」挂载到当前 Gemini 输入框`,
+          "aria-label": isActivated ? `取消激活：${targetConnName}` : `激活工具：${targetConnName}`,
+        },
+        [
+          svgIcon(isActivated ? "check" : "plug", 13),
+          el("span", { text: state.activatingConnector ? "激活中…" : isActivated ? "已激活" : "激活工具" }),
+        ]
+      );
+      activateBtn.addEventListener("click", () => {
+        if (isConnectorActiveNow()) triggerDeactivateConnector();
+        else triggerActivateConnector();
+      });
+      right.append(activateBtn);
+
       const recordsBtn = el(
         "button",
         {
@@ -5853,24 +7147,21 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   function scanWebConsent() {
     const cards = scanGeminiConsentCards(document, topHost).filter((c) => !bottomHost.contains(c.cardEl));
 
-    // 当用户已通过勾选确认开启「自动跳过网页确认卡」（含「完全放开」联动开启）时自动跳过网页小卡
-    const dash = state.dashboard;
-    const proj = dash?.projects?.find((p) => p.id === state.selectedProjectId);
-    const fullAuto =
-      describePolicySummary(state.policyBaseline || state.policyDraft, proj, dash?.plugins ?? []).mode === "auto";
+    // 仅处理属于当前已配置 Bridge 连接的网页确认卡；其他云端应用（如日历、邮件）保留原生网页确认，绝不自动放行或隐藏
+    const allowedConsentSources = [effectiveConnectorName()];
     const now = Date.now();
     const COOLDOWN_MS = 500;
     const remaining = [];
     const prevSig = state.detectedConsentCards.map((c) => c.fingerprint).join("|");
     const prevCount = state.detectedConsentCards.length;
     for (const card of cards) {
+      if (!isBridgeConsentCard(card, allowedConsentSources)) continue;
       const hostEl = card.hideEl || card.cardEl;
       if (state.handledCardEls.has(card.cardEl) || (hostEl && state.handledCardEls.has(hostEl))) continue;
       const lastHandledAt = state.handledFingerprints.get(card.fingerprint) ?? 0;
       const recentlyHandled = now - lastHandledAt < COOLDOWN_MS;
       if (state.skipWebConsent && !recentlyHandled) {
-        const targetBtn =
-          card.buttons.onceEl || card.buttons.unspecifiedEl || (fullAuto ? card.buttons.persistentEl : null);
+        const targetBtn = pickAutoWebConsentButton(card.buttons);
         if (targetBtn) {
           state.handledCardEls.add(card.cardEl);
           if (hostEl) state.handledCardEls.add(hostEl);
@@ -5888,6 +7179,152 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     if (nextSig !== prevSig) {
       renderTop();
       renderBottom();
+    }
+  }
+
+  let pathRevealToastEl = null;
+  let pathRevealToastTimer = null;
+
+  function canRevealPath() {
+    const dash = state.dashboard;
+    return Boolean(dash?.capabilities?.pathReveal) && typeof transport.revealPath === "function";
+  }
+
+  function clearPathRevealToast() {
+    clearTimeout(pathRevealToastTimer);
+    pathRevealToastTimer = null;
+    pathRevealToastEl?.remove?.();
+    pathRevealToastEl = null;
+  }
+
+  function showPathRevealToast(anchorEl, message, tone = "info") {
+    clearPathRevealToast();
+    if (!message || !document.body) return;
+    const toast = document.createElement("div");
+    toast.className = "gb-path-reveal-toast";
+    toast.setAttribute("data-gb-path-toast", "1");
+    toast.setAttribute("data-tone", tone);
+    toast.setAttribute("role", "status");
+    toast.textContent = message;
+    const rect = anchorEl?.getBoundingClientRect?.();
+    if (rect && rect.width > 0 && rect.height > 0) {
+      const vw = window.innerWidth || 1280;
+      const left = Math.max(12, Math.min(vw - 352, rect.left));
+      const top = rect.top > 48 ? rect.top - 38 : rect.bottom + 8;
+      toast.style.left = `${Math.round(left)}px`;
+      toast.style.top = `${Math.round(top)}px`;
+    } else {
+      toast.style.right = "16px";
+      toast.style.bottom = "16px";
+    }
+    document.body.append(toast);
+    pathRevealToastEl = toast;
+    pathRevealToastTimer = setTimeout(() => clearPathRevealToast(), tone === "error" ? 3200 : 1800);
+  }
+
+  function clearRevealablePathButtons() {
+    clearPathRevealToast();
+    for (const btn of document.querySelectorAll('[data-gb-path-reveal="1"]')) {
+      btn.remove();
+    }
+  }
+
+  function setRevealButtonVisual(btn, visual) {
+    btn.setAttribute("data-state", visual);
+    const iconName = visual === "ok" ? "check" : visual === "error" ? "alert" : "folder";
+    btn.replaceChildren(svgIcon(iconName, 12));
+  }
+
+  function createPathRevealButton(targetPath) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "gb-path-reveal-btn";
+    btn.setAttribute("data-gb-path-reveal", "1");
+    btn.setAttribute("data-gb-path", targetPath);
+    btn.setAttribute("data-state", "idle");
+    btn.setAttribute("title", `在文件管理器中显示：${targetPath}`);
+    btn.setAttribute("aria-label", `在文件管理器中显示 ${targetPath}`);
+    btn.append(svgIcon("folder", 12));
+
+    let resetTimer = null;
+    btn.addEventListener("click", async (event) => {
+      // 防御网页恶意脚本伪造点击：真实扩展环境下仅响应用户真实点击
+      if (transport.mode === "extension" && event && event.isTrusted !== true) {
+        return;
+      }
+      event?.preventDefault?.();
+      event?.stopPropagation?.();
+      if (btn.getAttribute("data-state") === "busy") return;
+      if (!canRevealPath()) return;
+      clearTimeout(resetTimer);
+      btn.setAttribute("data-state", "busy");
+      const currentPath = btn.getAttribute("data-gb-path") || targetPath;
+      try {
+        await transport.revealPath(currentPath, state.selectedProjectId || null);
+        setRevealButtonVisual(btn, "ok");
+        btn.setAttribute("title", `已在文件管理器中定位：${currentPath}`);
+        resetTimer = setTimeout(() => {
+          setRevealButtonVisual(btn, "idle");
+          btn.setAttribute("title", `在文件管理器中显示：${currentPath}`);
+        }, 1500);
+      } catch (err) {
+        const msg = err?.message || "无法在文件管理器中打开该路径。";
+        setRevealButtonVisual(btn, "error");
+        btn.setAttribute("title", msg);
+        showPathRevealToast(btn, msg, "error");
+        resetTimer = setTimeout(() => {
+          setRevealButtonVisual(btn, "idle");
+          btn.setAttribute("title", `在文件管理器中显示：${currentPath}`);
+        }, 2800);
+      }
+    });
+    return btn;
+  }
+
+  function scanRevealablePaths() {
+    if (!canRevealPath()) {
+      clearRevealablePathButtons();
+      return;
+    }
+    const projects = state.dashboard?.projects ?? [];
+    const hasWorkspace = projects.length > 0;
+    const codes = document.querySelectorAll("code");
+    for (const codeEl of codes) {
+      if (!codeEl || !codeEl.parentElement) continue;
+      if (topHost.contains(codeEl) || bottomHost.contains(codeEl)) continue;
+      const existingNext = codeEl.nextSibling;
+      const hasBtn =
+        existingNext &&
+        existingNext.nodeType === 1 &&
+        existingNext.getAttribute?.("data-gb-path-reveal") === "1";
+
+      const insideModelReply = isCodeInModelReply(codeEl);
+      const insideExcluded =
+        !insideModelReply ||
+        Boolean(
+          codeEl.closest?.(
+            'pre, a, button, textarea, input, [contenteditable="true"], [contenteditable=""], [data-gb-hijacked], remy-confirmation-card, remy-confirmation-card-v2, [data-preview-consent-card]'
+          )
+        );
+      const rawText = codeEl.textContent || "";
+      const resolvedPath = insideExcluded
+        ? null
+        : extractRevealableLocalPath(rawText, { projects, hasWorkspace });
+
+      if (!resolvedPath) {
+        if (hasBtn) existingNext.remove();
+        continue;
+      }
+      if (hasBtn) {
+        if (existingNext.getAttribute("data-gb-path") !== resolvedPath) {
+          existingNext.setAttribute("data-gb-path", resolvedPath);
+          existingNext.setAttribute("title", `在文件管理器中显示：${resolvedPath}`);
+          existingNext.setAttribute("aria-label", `在文件管理器中显示 ${resolvedPath}`);
+        }
+        continue;
+      }
+      const btn = createPathRevealButton(resolvedPath);
+      codeEl.parentElement.insertBefore(btn, codeEl.nextSibling);
     }
   }
 
@@ -6009,6 +7446,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         proj: state.selectedProjectId,
         projs: (state.dashboard?.projects ?? []).map((p) => `${p.id}:${p.isDefault ? 1 : 0}`),
         wsAdd: Boolean(state.dashboard?.capabilities?.workspaceAdd),
+        pathReveal: Boolean(state.dashboard?.capabilities?.pathReveal),
         rev: state.policyRevision,
         conns: state.dashboard?.connections?.length ?? 0,
         activeCalls: (state.dashboard?.activeCalls ?? []).map((c) => c?.id || c?.action || c?.tool),
@@ -6026,6 +7464,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           renderAll();
         }
       }
+      scanRevealablePaths();
     }
   }
 
@@ -6052,6 +7491,9 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       } else if (state.riskConfirm) {
         state.riskConfirm = null;
         renderTop();
+      } else if (state.connectorPicker) {
+        state.connectorPicker = null;
+        renderAll();
       } else if (state.drawerTab) {
         closeDrawerWithSmoothIsland();
       } else if (state.islandExpanded) {
@@ -6118,7 +7560,25 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       const t = rec.target;
       if (!t) continue;
       if (t === topHost || t === bottomHost || topHost.contains(t) || bottomHost.contains(t)) continue;
-      if (t instanceof Element && t.hasAttribute("data-gb-bridge-mode-btn")) continue;
+      if (
+        t instanceof Element &&
+        (t.hasAttribute("data-gb-bridge-mode-btn") ||
+          t.hasAttribute("data-gb-path-reveal") ||
+          t.hasAttribute("data-gb-path-toast"))
+      ) {
+        continue;
+      }
+      const addedNodes = [...rec.addedNodes];
+      if (
+        addedNodes.length > 0 &&
+        addedNodes.every(
+          (n) =>
+            n instanceof Element &&
+            (n.hasAttribute("data-gb-path-reveal") || n.hasAttribute("data-gb-path-toast"))
+        )
+      ) {
+        continue;
+      }
       external = true;
       for (const added of rec.addedNodes) {
         if (!(added instanceof Element)) continue;
@@ -6144,7 +7604,9 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     mutateTimer = setTimeout(() => {
       syncAnchors(true);
       scanWebConsent();
+      scanRevealablePaths();
       scanDomMcpActivity();
+      syncConnectorActiveState(true);
     }, 260);
   });
   observer.observe(document.body, { childList: true, subtree: true });
@@ -6191,9 +7653,13 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       renderAll();
     },
     rescanConsent: () => scanWebConsent(),
+    rescanPaths: () => scanRevealablePaths(),
+    activateConnector: (overrideName = "") => triggerActivateConnector(overrideName),
+    deactivateConnector: () => triggerDeactivateConnector(),
     destroy: () => {
       destroyed = true;
       unsubSkipStorage?.();
+      unsubConnectorStorage?.();
       bottomRoot.removeEventListener("mouseenter", onIslandMouseEnter);
       bottomRoot.removeEventListener("mouseleave", onIslandMouseLeave);
       document.removeEventListener("keydown", onKeyDown);
@@ -6214,6 +7680,8 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       for (const elNode of document.querySelectorAll("[data-gb-hijacked]")) {
         elNode.removeAttribute("data-gb-hijacked");
       }
+      clearRevealablePathButtons();
+      document.documentElement?.removeAttribute?.("data-gb-activating-mention");
       hijackStyle?.remove();
       clearInterval(pollTimer);
       clearInterval(routeWatchTimer);

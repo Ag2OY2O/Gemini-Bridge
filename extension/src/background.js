@@ -3,6 +3,7 @@
 
 import {
   addWorkspace,
+  revealPath,
   decideApproval,
   getDashboard,
   listActivity,
@@ -36,6 +37,8 @@ async function handleOperation(message, sender) {
   switch (op) {
     case "dashboard.get":
       return getDashboard();
+    case "path.reveal":
+      return revealPath(message.path, message.projectId);
     case "projects.add":
       return addWorkspace(message.path, message.name, message.makeDefault);
     case "policy.save":

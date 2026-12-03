@@ -59,6 +59,11 @@ export async function getDashboard() {
   return normalizeDashboard(await realApi.getDashboard());
 }
 
+export async function revealPath(path, projectId = null) {
+  if (!IS_EXTENSION) throw Object.assign(new Error("预览模式没有本机文件管理器。"), { code: "unavailable" });
+  return realApi.revealPath(path, projectId);
+}
+
 export async function addWorkspace(path, name = "", makeDefault = false) {
   if (!IS_EXTENSION) return (await ensureMock()).addWorkspace(path, name, makeDefault);
   return realApi.addWorkspace(path, name, makeDefault);

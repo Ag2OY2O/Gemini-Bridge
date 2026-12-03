@@ -9,6 +9,8 @@ import re
 import secrets
 import socket
 
+from .path_reveal import RevealError, resolve_target
+
 LIMIT = 8192
 NAME = re.compile(r"[a-zA-Z0-9_-]{1,64}")
 log = logging.getLogger(__name__)
@@ -34,10 +36,13 @@ def workspace_root(value, guard, protected):
 
 
 def native_add(catalog, request):
+    return native_workspace_request(catalog, {k: request[k] for k in ("path", "name", "makeDefault") if k in request})
+
+
+def native_workspace_request(catalog, message):
     endpoint = catalog.get("workspaceEndpoint")
     if not endpoint:
         raise WorkspaceError("unavailable", "请更新并启动本机助手。")
-    message = {k: request[k] for k in ("path", "name", "makeDefault") if k in request}
     message["key"] = endpoint["key"]
     with socket.create_connection(("127.0.0.1", endpoint["port"]), timeout=8) as sock:
         sock.sendall(json.dumps(message, ensure_ascii=False).encode() + b"\n")
@@ -52,7 +57,7 @@ def native_add(catalog, request):
 
 
 class WorkspaceAdmin:
-    def __init__(self, projects, store, instance, registry, write_json, *, overlay=None, on_default=None):
+    def __init__(self, projects, store, instance, registry, write_json, *, overlay=None, on_default=None, account_access=None):
         self.projects = projects
         self.store = store
         self.instance = instance
@@ -60,6 +65,7 @@ class WorkspaceAdmin:
         self.overlay = overlay
         self.write_json = write_json
         self.on_default = on_default
+        self.account_access = account_access
         self.key = secrets.token_hex(32)
         self.lock = asyncio.Lock()
         self.running = False
@@ -76,7 +82,7 @@ class WorkspaceAdmin:
         async with server:
             endpoint = {"port": server.sockets[0].getsockname()[1], "key": self.key}
             with self.store.tx() as db:
-                self._update_catalog(db, workspaceEndpoint=endpoint)
+                self._update_catalog(db, workspaceEndpoint=endpoint, revealSupported=True)
             self.running = True
             try:
                 yield
@@ -85,7 +91,7 @@ class WorkspaceAdmin:
                 server.close()
                 async with self.lock:
                     with self.store.tx() as db:
-                        self._update_catalog(db, workspaceEndpoint=None)
+                        self._update_catalog(db, workspaceEndpoint=None, revealSupported=False)
 
     async def _handle(self, reader, writer):
         try:
@@ -96,15 +102,20 @@ class WorkspaceAdmin:
                     return
                 if not secrets.compare_digest(request.pop("key").encode(), self.key.encode()):
                     return
-                if "path" not in request or set(request) - {"path", "name", "makeDefault"}:
-                    raise WorkspaceError("invalid_request", "工作区参数有误。")
+                action = request.pop("op", "projects.add")
+                fields = {"path", "projectId"} if action == "path.reveal" else {"path", "name", "makeDefault"}
+                if action not in {"projects.add", "path.reveal"} or "path" not in request or set(request) - fields:
+                    raise WorkspaceError("invalid_request", "本机请求参数有误。")
                 async with self.lock:
                     if not self.running:
                         raise WorkspaceError("unavailable", "本机助手正在关闭。")
-                    data = await asyncio.to_thread(self.add, request["path"], request.get("name", ""),
-                                                   request.get("makeDefault", False))
+                    if action == "path.reveal":
+                        data = await asyncio.to_thread(self.resolve_reveal, request)
+                    else:
+                        data = await asyncio.to_thread(self.add, request["path"], request.get("name", ""),
+                                                       request.get("makeDefault", False))
                 result = {"data": data}
-            except WorkspaceError as exc:
+            except (WorkspaceError, RevealError) as exc:
                 result = {"error": {"code": exc.code, "message": str(exc)}}
             except (ValueError, TimeoutError, ConnectionError):
                 return
@@ -116,6 +127,10 @@ class WorkspaceAdmin:
         finally:
             writer.close()
             await writer.wait_closed()
+
+    def resolve_reveal(self, request):
+        account_access = self.account_access is not None and self.account_access()
+        return resolve_target(request["path"], request.get("projectId"), self.projects, account_access=account_access)
 
     def add(self, path, name="", make_default=False):
         if type(make_default) is not bool:

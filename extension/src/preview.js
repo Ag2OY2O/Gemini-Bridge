@@ -17,6 +17,7 @@ const transport = {
   decideApproval: (id, decision) => mock.decideApproval(id, decision),
   listActivity: (cursor = null) => mock.listActivity(cursor),
   addWorkspace: (path, name = "", makeDefault = false) => mock.addWorkspace(path, name, makeDefault),
+  revealPath: (path, projectId = null) => mock.revealPath(path, projectId),
 };
 
 const overlay = mountGeminiBridgeOverlay({
@@ -66,6 +67,9 @@ document.getElementById("spawn-consent").addEventListener("click", () => {
   consentSeq += 1;
   const card = document.createElement("div");
   card.className = "fake-web-consent";
+  const sourceHeading = document.createElement("h3");
+  sourceHeading.style.cssText = "margin:0;font-size:12px;font-weight:600;color:var(--muted);";
+  sourceHeading.textContent = "Gemini Bridge";
   const title = document.createElement("div");
   title.className = "fake-web-consent-title";
   title.textContent = `Gemini 网页层确认（模拟 #${consentSeq}）：是否允许 Gemini Bridge 调用 read_project_files？`;
@@ -84,7 +88,7 @@ document.getElementById("spawn-consent").addEventListener("click", () => {
     return b;
   };
   row.append(makeBtn("允许一次", true), makeBtn("始终允许"), makeBtn("不允许"));
-  card.append(title, row);
+  card.append(sourceHeading, title, row);
   chatCol.append(card);
   card.scrollIntoView({ behavior: "smooth", block: "end" });
   overlay.rescanConsent();

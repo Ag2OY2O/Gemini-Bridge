@@ -49,7 +49,8 @@
   "mode": "local",
   "capabilities": {
     "command": true,
-    "workspaceAdd": true
+    "workspaceAdd": true,
+    "pathReveal": true
   },
   "plugins": [
     {
@@ -175,6 +176,18 @@
 - 重复提交相同目录返回已有项；对已有项指定 `makeDefault: true` 会将其更新为默认目录。登记本身**不写权限策略、不自动授予任何新权限**。
 - 成功响应 `data`：`{ "id": "<string>", "path": "<string>", "tasks": ["..."], "isDefault": <boolean> }`，此时目录已落盘并可用于 MCP 调用，前端立即刷新总览并选中该项。
 - 常见错误码：不存在/受保护/非绝对路径返回 `invalid_path`；无效简称返回 `invalid_name`；名称占用/目录重叠/达到 64 个上限返回 `project_conflict`；宿主离线返回 `unavailable`。
+
+### 2.8 `path.reveal`
+请求：`{ "v": 1, "op": "path.reveal", "path": "/workspace/demo/src/app.py", "projectId": "demo" }`（`projectId` 可选）
+- 仅通过本机 Native Messaging 控制面调用，绝不暴露给 MCP 工具，仅允许用户在网页回复中主动点击本机路径按钮时触发；前端先检查 `dashboard.get` 的 `capabilities.pathReveal === true`，扩展方法为 `revealPath(path, projectId = null)`。
+- `path` 支持本机绝对路径，也支持配合 `projectId`（缺省用默认工作区）解析的相对路径；必须为本机已存在的普通文件或目录，拒绝空串、NUL 字符、协议 URL（如 `file://` / `http://`）以及受保护的 Bridge 状态/凭据目录。
+- **边界约束**：开源版及常规模式下仅允许定位已登记工作区范围内的路径（规范化解析符号链接后校验）；现役版若当前连接已开启账号级访问，可放行该系统账号可访问的普通已有路径，但仍屏蔽 Bridge 自身凭据与状态目录。
+- **仅定位、绝不执行**：本操作只打开系统文件管理器并选中目标（绝不直接启动/执行文件或脚本）：
+  - Linux：文件优先通过 `org.freedesktop.FileManager1.ShowItems` 在文件管理器中高亮定位，失败时退回 `xdg-open` 打开其父目录；目录直接打开该目录；
+  - Windows：文件通过 `SHOpenFolderAndSelectItems` 按完整 Shell 项目标识高亮选中，目录通过 `Shell.Application.Explore` 打开；路径以 Unicode 值传递，逗号、空格均保留。
+  - 启动文件管理器后立即返回，不阻塞原生通道响应。
+- 成功响应 `data`：`{ "path": "<resolved_abs_path>", "kind": "file" | "directory", "revealed": true }`。
+- 常见错误码：格式非法/受保护路径返回 `invalid_path`；目标不存在返回 `not_found`；超出允许工作区范围返回 `outside_workspace`；宿主离线或桌面环境无法唤起文件管理器返回 `unavailable`。
 
 ---
 

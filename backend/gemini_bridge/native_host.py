@@ -10,7 +10,8 @@ from . import __version__
 from .control_store import Problem, Store
 from .settings import read_json, state_dir
 
-from .workspace_admin import WorkspaceError, native_add
+from .workspace_admin import WorkspaceError, native_add, native_workspace_request
+from .path_reveal import RevealError, desktop_available, show_target
 
 MAX_REQUEST = 8192
 MAX_REPLY = 1024 * 1024 - 1
@@ -43,7 +44,8 @@ def dashboard(directory, store, instance, service):
         data = (
             store.catalog(instance) if store else read_json(directory / "projects.json", {"projects": {}, "default": None})
         )
-        capabilities = dict(data.get("capabilities", {}), workspaceAdd=bool(data.get("workspaceEndpoint"))) if store else {}
+        capabilities = dict(data.get("capabilities", {}), workspaceAdd=bool(data.get("workspaceEndpoint")),
+                            pathReveal=bool(data.get("revealSupported")) and desktop_available()) if store else {}
         plugins = data.get("plugins", []) if store else []
         for name, p in list(data["projects"].items())[:64]:
             projects.append(
@@ -81,6 +83,7 @@ def dispatch(request):
     fields = {
         "dashboard.get": set(),
         "projects.add": {"path"},
+        "path.reveal": {"path"},
         "policy.save": {"projectId", "policy", "revision"},
         "approvals.list": set(),
         "approvals.decide": {"id", "decision"},
@@ -90,6 +93,8 @@ def dispatch(request):
     op = request.get("op")
     if not isinstance(op, str) or op not in fields:
         return error("unsupported", "Unknown native operation.")
+    if op == "path.reveal" and "projectId" in request:
+        fields[op].add("projectId")
     if op == "projects.add":
         fields[op] |= set(request) & {"name", "makeDefault"}
     if op == "approvals.list" and "cursor" in request:
@@ -105,6 +110,13 @@ def dispatch(request):
             data = dashboard(directory, store, instance, service)
         elif not store:
             return error("unavailable", "本机权限服务未就绪。")
+        elif op == "path.reveal":
+            catalog = store.catalog(instance)
+            if not catalog.get("revealSupported"):
+                return error("unavailable", "请更新并启动本机助手。")
+            target = native_workspace_request(catalog, {"op": op, "path": request["path"],
+                                                        "projectId": request.get("projectId")})
+            data = show_target(target)
         elif op == "projects.add":
             data = native_add(store.catalog(instance), request)
         elif op == "policy.save":
@@ -123,7 +135,7 @@ def dispatch(request):
         else:
             data = store.activity(request["cursor"])
         return {"v": 1, "ok": True, "data": data}
-    except (Problem, WorkspaceError) as exc:
+    except (Problem, WorkspaceError, RevealError) as exc:
         return error(exc.code, str(exc))
     except (TypeError, ValueError, KeyError, RecursionError):
         return error("invalid_request", "Invalid control data.")

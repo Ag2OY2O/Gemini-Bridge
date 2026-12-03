@@ -40,29 +40,30 @@
   }
 
   const SKIP_KEY = "gemini_bridge_skip_web_consent";
+  const CONNECTOR_NAME_KEY = "gemini_bridge_connector_name";
 
-  function storageGet(key) {
+  function storageGetRaw(key, fallback) {
     const area = ext?.storage?.local;
-    if (!area) return Promise.resolve(false);
+    if (!area) return Promise.resolve(fallback);
     if (globalThis.browser?.storage?.local?.get) {
-      return area.get(key).then((res) => Boolean(res?.[key])).catch(() => false);
+      return area.get(key).then((res) => (res && Object.prototype.hasOwnProperty.call(res, key) ? res[key] : fallback)).catch(() => fallback);
     }
     return new Promise((resolve) => {
       try {
         area.get([key], (res) => {
-          if (globalThis.chrome?.runtime?.lastError) return resolve(false);
-          resolve(Boolean(res?.[key]));
+          if (globalThis.chrome?.runtime?.lastError) return resolve(fallback);
+          resolve(res && Object.prototype.hasOwnProperty.call(res, key) ? res[key] : fallback);
         });
       } catch {
-        resolve(false);
+        resolve(fallback);
       }
     });
   }
 
-  function storageSet(key, value) {
+  function storageSetRaw(key, value) {
     const area = ext?.storage?.local;
     if (!area) return Promise.resolve();
-    const payload = { [key]: Boolean(value) };
+    const payload = { [key]: value };
     if (globalThis.browser?.storage?.local?.set) {
       return area.set(payload).catch(() => {});
     }
@@ -75,12 +76,12 @@
     });
   }
 
-  function storageOnChange(key, listener) {
+  function storageOnChangeRaw(key, listener) {
     const onChanged = ext?.storage?.onChanged;
     if (!onChanged?.addListener) return () => {};
     const handler = (changes, areaName) => {
       if (areaName !== "local" || !Object.prototype.hasOwnProperty.call(changes, key)) return;
-      listener(Boolean(changes[key]?.newValue));
+      listener(changes[key]?.newValue);
     };
     onChanged.addListener(handler);
     return () => {
@@ -95,6 +96,13 @@
     extensionId: ext.runtime.id || "",
     browserKind: globalThis.location?.protocol === "https:" && !globalThis.browser ? "chromium" : "firefox",
     iconUrl: ext.runtime.getURL("icons/icon.svg"),
+    defaultConnectorName: "Gemini Bridge",
+    revealPath: async (path, projectId = null) => {
+      if (!navigator.userActivation?.isActive) {
+        throw Object.assign(new Error("请点击路径旁的打开位置按钮。"), { code: "invalid_request" });
+      }
+      return sendOp("path.reveal", { path, projectId });
+    },
     addWorkspace: (path, name = "", makeDefault = false) => sendOp("projects.add", { path, name, makeDefault }),
     getDashboard: () => sendOp("dashboard.get"),
     saveProjectPolicy: (projectId, policy, revision) =>
@@ -104,9 +112,12 @@
     listActivity: (cursor = null) => sendOp("activity.list", { cursor }),
     stopCall: (id) => sendOp("calls.stop", { id }),
     openSidebar: () => sendOp("sidebar.open").catch(() => ({ opened: false })),
-    getSkipWebConsent: () => storageGet(SKIP_KEY),
-    setSkipWebConsent: (value) => storageSet(SKIP_KEY, value),
-    onSkipWebConsentChange: (listener) => storageOnChange(SKIP_KEY, listener),
+    getSkipWebConsent: () => storageGetRaw(SKIP_KEY, false).then(Boolean),
+    setSkipWebConsent: (value) => storageSetRaw(SKIP_KEY, Boolean(value)),
+    onSkipWebConsentChange: (listener) => storageOnChangeRaw(SKIP_KEY, (v) => listener(Boolean(v))),
+    getConnectorName: () => storageGetRaw(CONNECTOR_NAME_KEY, "").then((v) => String(v ?? "").trim()),
+    setConnectorName: (value) => storageSetRaw(CONNECTOR_NAME_KEY, String(value ?? "").trim()),
+    onConnectorNameChange: (listener) => storageOnChangeRaw(CONNECTOR_NAME_KEY, (v) => listener(String(v ?? "").trim())),
   };
 
   try {
