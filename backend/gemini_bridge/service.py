@@ -63,8 +63,9 @@ class _SecretUrlAuthMiddleware(BaseHTTPMiddleware):
             return PlainTextResponse("Not found.", status_code=404, headers={"Cache-Control": "no-store"})
         if path.startswith(self._prefix):
             rest = path[len(self._prefix):]
-            seg = rest.split("/", 1)[0]
-            if not hmac.compare_digest(seg, self._secret):
+            if rest.endswith("/"):
+                rest = rest[:-1]
+            if "/" in rest or not hmac.compare_digest(rest, self._secret):
                 return PlainTextResponse("Not found.", status_code=404, headers={"Cache-Control": "no-store"})
             ctx_token = secret_url_subject.set(self._connection_id)
             try:

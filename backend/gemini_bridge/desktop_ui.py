@@ -193,7 +193,6 @@ class LocalStaticAssetServer:
         self.ui_dir = ui_dir.resolve()
         handler = functools.partial(_ReadOnlyStaticHandler, directory=str(self.ui_dir))
         self._httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-        self._httpd.allow_reuse_address = True
         self.port = self._httpd.server_address[1]
         self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
 

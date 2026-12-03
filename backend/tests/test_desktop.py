@@ -236,6 +236,8 @@ class DesktopUiTests(unittest.TestCase):
                         self.assertEqual(r_bare.status_code, 404)
                         r_wrong = await client.post("/mcp/wrong-token-1234567890", headers=headers, json=init_body)
                         self.assertEqual(r_wrong.status_code, 404)
+                        r_subpath = await client.post(f"/mcp/{secret}/extra", headers=headers, json=init_body)
+                        self.assertEqual(r_subpath.status_code, 404)
 
                         # 正确私密路径无需 OAuth 跳转，直接初始化并列出工具
                         r_init = await client.post(f"/mcp/{secret}", headers=headers, json=init_body)
