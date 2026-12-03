@@ -75,6 +75,30 @@ class WindowsRuntime(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             asyncio.run(run(Path(folder)))
 
+    def test_powershell_survives_windowed_interpreter(self):
+        from gemini_bridge.command_runtime import CommandJobs
+        from gemini_bridge.windows_jobs import supervisor_python
+
+        console = Path(sys.executable)
+        windowed = console.with_name(console.stem + "w" + console.suffix)
+        if not windowed.is_file():
+            self.skipTest("requires a pythonw.exe next to the test interpreter")
+        with patch.object(sys, "executable", str(windowed)):
+            self.assertEqual(Path(supervisor_python()), console)
+
+        async def run(cwd):
+            jobs = CommandJobs()
+            try:
+                with patch.object(sys, "executable", str(windowed)):
+                    result = await jobs.run("Write-Output '无窗口解释器'", cwd, "connection", "project", 30, False)
+                self.assertEqual(result.exit_code, 0, result.stderr_tail)
+                self.assertIn("无窗口解释器", result.stdout_tail)
+            finally:
+                await jobs.shutdown()
+
+        with tempfile.TemporaryDirectory() as folder:
+            asyncio.run(run(Path(folder)))
+
     @unittest.skipUnless(shutil.which("pwsh"), "requires PowerShell 7")
     def test_owner_stop_terminates_real_pwsh7_and_child(self):
         import win32api

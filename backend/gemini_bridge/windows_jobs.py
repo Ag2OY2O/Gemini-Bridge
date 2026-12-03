@@ -20,13 +20,30 @@ def environment():
     return env | {"PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
 
 
+def supervisor_python():
+    """Return an interpreter PowerShell waits for when it runs the job guard.
+
+    pythonw.exe is a GUI-subsystem binary: PowerShell starts it and returns
+    without waiting, so $LASTEXITCODE stays empty and the guard gives up with
+    exit code 125 before any user command runs. The desktop app launches this
+    package through pythonw.exe, so prefer the console interpreter next to it.
+    """
+    executable = sys.executable
+    stem, extension = os.path.splitext(executable)
+    if extension.casefold() == ".exe" and stem.casefold().endswith("w"):
+        console = stem[:-1] + extension
+        if os.path.isfile(console):
+            return console
+    return executable
+
+
 def powershell_job(command):
     binary = shutil.which("pwsh") or shutil.which("powershell.exe")
     if not binary:
         raise FileNotFoundError("PowerShell is required to run commands.")
     name = "GeminiBridge-" + uuid.uuid4().hex
     stopping = win32event.CreateEvent(None, True, False, name + "-stopping")
-    python = sys.executable.replace("'", "''")
+    python = supervisor_python().replace("'", "''")
     # Store execution aliases can start pwsh through a broker outside the
     # launcher's job. Enrol the interpreter identified by its own $PID first.
     payload = base64.b64encode(command.encode("utf-8")).decode("ascii")
