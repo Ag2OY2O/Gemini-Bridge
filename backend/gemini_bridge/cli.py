@@ -109,6 +109,23 @@ def _find_cloudflared():
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
 
+def quick_tunnel_protocol_args():
+    """Transport flags for the Quick Tunnel, defaulting to TCP instead of QUIC.
+
+    Quick Tunnels default to QUIC. Behind a TUN-mode proxy or a firewall that
+    drops UDP to the Cloudflare edge, the tunnel keeps logging
+    "failed to dial to edge with quic: timeout: no recent network activity" and
+    never comes up, or dies minutes after connecting. TCP/443 (http2) survives
+    those networks, so it is the default here. Set
+    GEMINI_BRIDGE_TUNNEL_PROTOCOL=quic to opt back into QUIC, or =auto to let
+    cloudflared decide.
+    """
+    protocol = (os.environ.get("GEMINI_BRIDGE_TUNNEL_PROTOCOL") or "http2").strip().casefold()
+    if protocol in ("http2", "quic"):
+        return ["--protocol", protocol]
+    return []
+
+
 def stop_tunnel_process(proc):
     """优雅终止 cloudflared 子进程。"""
     if proc is None:
@@ -129,7 +146,7 @@ def start_quick_tunnel_process(port, *, stop_event=None):
         raise ValueError("未找到 cloudflared，请先安装并加入 PATH。")
     proc = subprocess.Popen(
         [executable, "tunnel", "--no-autoupdate", "--config", os.devnull,
-         "--url", f"http://127.0.0.1:{port}"],
+         "--url", f"http://127.0.0.1:{port}", *quick_tunnel_protocol_args()],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
