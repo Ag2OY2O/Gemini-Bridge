@@ -74,6 +74,37 @@ class RevealTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue((await self.frame("path.reveal",path=str(self.outside)))["ok"])
             self.assertEqual((await self.frame("path.reveal",path=str(self.state)))["error"]["code"], "invalid_path")
 
+    async def test_relative_path_falls_back_to_unique_other_workspace(self):
+        other = self.root / "bridge"
+        other.mkdir()
+        unique_file = other / "only_in_bridge.js"
+        unique_file.write_text("ok")
+        shared_a = self.workspace / "README.md"
+        shared_b = other / "README.md"
+        shared_a.write_text("demo")
+        shared_b.write_text("bridge")
+        third = self.root / "third"
+        third.mkdir()
+        (other / "dup.txt").write_text("1")
+        (third / "dup.txt").write_text("2")
+
+        self.admin.add(str(other), "bridge")
+        self.admin.add(str(third), "third")
+
+        with patch.object(native_host, "desktop_available", return_value=True), patch.object(
+                native_host, "show_target", side_effect=lambda d: dict(d, revealed=True)):
+            # 当前选中 demo，但相对路径仅在 bridge 中唯一存在 -> 自动定位
+            res = await self.frame("path.reveal", path="only_in_bridge.js", projectId="demo")
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["data"]["path"], str(unique_file))
+            # 当前选中 demo 且 demo 自身存在 README.md -> 优先命中当前工作区
+            res_primary = await self.frame("path.reveal", path="README.md", projectId="demo")
+            self.assertEqual(res_primary["data"]["path"], str(shared_a))
+            # demo 不存在 dup.txt，但 bridge 和 third 同时存在 -> 不瞎猜，报 not_found
+            res_amb = await self.frame("path.reveal", path="dup.txt", projectId="demo")
+            self.assertFalse(res_amb["ok"])
+            self.assertEqual(res_amb["error"]["code"], "not_found")
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux desktop launcher")
     async def test_linux_fallback_opens_parent_only(self):
         with patch.dict(os.environ, DISPLAY=":fixture"), patch.object(path_reveal.shutil, "which",

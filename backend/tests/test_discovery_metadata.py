@@ -52,6 +52,12 @@ class DiscoveryMetadataTests(unittest.TestCase):
                 async with create_connected_server_and_client_session(mcp._mcp_server) as session:
                     init = await session.initialize()
                     self.assertEqual(init.instructions, SERVER_INSTRUCTIONS)
+                    self.assertIn(
+                        "仅在执行用户当前任务需要时调用本机工具。不要为了等待用户插话、维持会话或监视状态而建立长时间等待，"
+                        "也不要周期性轮询工具。任务完成后停止调用；用户提出新需求时再继续工作。"
+                        "用户插话先保存在本机，等下一次正常调用工具时随结果返回。",
+                        init.instructions,
+                    )
                     return {tool.name: tool for tool in (await session.list_tools()).tools}
 
             tools = asyncio.run(verify_protocol())

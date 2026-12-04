@@ -35,6 +35,27 @@ const STATUS_META = {
   stale: { label: "已失效", tone: "neutral" },
 };
 
+const OWNER_NOTE_STATUS_META = {
+  queued: { label: "排队中", tone: "cobalt" },
+  unassigned: { label: "未指定会话", tone: "warn" },
+  delivered: { label: "已送达", tone: "ok" },
+  cancelled: { label: "已撤回", tone: "neutral" },
+  expired: { label: "已过期", tone: "neutral" },
+};
+
+const SESSION_MODE_OPTIONS = [
+  { value: "inherit", label: "继承默认" },
+  { value: "readonly", label: "仅只读" },
+  { value: "ask", label: "每次询问" },
+  { value: "disabled", label: "暂停工具" },
+];
+
+const SESSION_MODE_BADGE = {
+  readonly: "只读",
+  ask: "询问",
+  disabled: "暂停",
+};
+
 const RISK_PROMPT_LOCAL = "开启后 Gemini 可以完全自由地控制你的电脑 / 执行命令，不再询问。";
 const RISK_PROMPT_CLOUD =
   "开启后仅对当前已配置的本机连接确认卡自动点击「始终允许」，其他云端应用（如日历、邮件）仍保留网页确认；本机文件写入、删除与命令执行仍由本机 Gemini Bridge 审批把关。";
@@ -103,6 +124,13 @@ const ICON_PATHS = {
   ],
   folder: [
     ["path", { d: "M3.5 7.5a2 2 0 0 1 2-2h4.2l1.8 2H18.5a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-9Z" }],
+  ],
+  message: [
+    ["path", { d: "M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1 1 21 12Z" }],
+  ],
+  key: [
+    ["circle", { cx: "7.5", cy: "15.5", r: "4.5" }],
+    ["path", { d: "M10.8 12.2L20 3M16.5 6.5l2.5 2.5M14 9l2 2" }],
   ],
 };
 
@@ -887,6 +915,9 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   display: flex;
   flex-direction: column;
   max-height: var(--gb-top-max-h, 468px);
+}
+
+.gb-drawer[data-animate="true"] {
   animation: gb-enter 160ms cubic-bezier(0.2, 0.85, 0.25, 1);
 }
 
@@ -1777,29 +1808,84 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   animation: gb-bar-island-border-return 980ms ease both;
 }
 
+.gb-bar-live-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  border: 0;
+  background: transparent;
+  max-width: 100%;
+  min-width: 0;
+  flex: 0 1 auto;
+  animation: gb-enter 160ms cubic-bezier(0.2, 0.85, 0.25, 1);
+}
+
+.gb-bar-live-group[data-risk="high"] {
+  background: transparent;
+  border: 0;
+}
+
 .gb-bar-live {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   height: 22px;
-  padding: 0 9px;
-  border-radius: 999px;
-  background: var(--cobalt-soft);
-  border: 1px solid color-mix(in srgb, var(--cobalt) 30%, transparent);
-  color: var(--cobalt-ink);
-  font-size: 11px;
-  font-weight: 560;
+  padding: 0 2px;
+  border-radius: 0;
+  background: transparent;
+  border: 0;
+  color: var(--ink-sec);
+  font-size: 11.5px;
+  font-weight: 480;
   white-space: nowrap;
-  max-width: 196px;
+  max-width: 100%;
+  min-width: 0;
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   animation: gb-enter 160ms cubic-bezier(0.2, 0.85, 0.25, 1);
 }
 
+.gb-bar-live-group .gb-bar-live {
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0 2px;
+  animation: none;
+}
+
+.gb-bar-live-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes gb-live-fade-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(1px);
+  }
+}
+
+.gb-bar-live[data-fading="true"] {
+  animation: gb-live-fade-out 1200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 .gb-bar-live[data-risk="high"] {
-  background: var(--danger-soft);
-  border-color: color-mix(in srgb, var(--danger) 34%, transparent);
+  background: transparent;
+  border: 0;
   color: var(--danger);
+  font-weight: 540;
+}
+
+.gb-bar-live-group[data-risk="high"] .gb-bar-live {
+  background: transparent;
 }
 
 .gb-bar-live-dot {
@@ -1818,25 +1904,25 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
 .gb-stop-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 22px;
-  padding: 0 9px;
+  justify-content: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--danger) 32%, transparent);
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--danger) 36%, transparent);
   background: var(--danger-soft);
   color: var(--danger);
   font-size: 11px;
   font-weight: 580;
   white-space: nowrap;
   flex: none;
-  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
-  animation: gb-enter 160ms cubic-bezier(0.2, 0.85, 0.25, 1);
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
 }
 .gb-stop-pill:hover:not(:disabled) {
   background: color-mix(in srgb, var(--danger) 24%, transparent);
-  border-color: color-mix(in srgb, var(--danger) 54%, transparent);
 }
-.gb-stop-pill:active:not(:disabled) { transform: scale(0.96); }
+.gb-stop-pill:active:not(:disabled) { transform: scale(0.94); }
 .gb-stop-pill:disabled { opacity: 0.6; cursor: default; }
 .gb-stop-sq {
   width: 6.5px;
@@ -1922,10 +2008,15 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
     transform 300ms cubic-bezier(0.32, 0.94, 0.54, 1),
     visibility 0ms linear 250ms;
 }
-.gb-bar[data-island="true"] .gb-bar-btn-text-cap {
-  max-width: 180px;
+.gb-bar-btn-text-cap {
+  display: inline-block;
+  max-width: 148px;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gb-bar[data-island="true"] .gb-bar-btn-text-cap {
+  max-width: 164px;
 }
 
 /* 返程飞回顶部灵动岛前半程：平滑淡出右侧扩展抽屉，随后自然切回居中紧凑小药丸 */
@@ -1939,12 +2030,64 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   pointer-events: none;
 }
 
-.gb-bar-left, .gb-bar-right {
+.gb-bar-left {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex-wrap: nowrap;
-  flex: none;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: visible;
+}
+
+.gb-bar-left[data-records-trigger="true"] {
+  height: 25px;
+  padding: 0 8px 0 5px;
+  margin-left: -5px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.gb-bar-left[data-records-trigger="true"]:hover {
+  background: color-mix(in srgb, var(--bg-elev) 72%, transparent);
+}
+
+.gb-bar-left[data-records-trigger="true"][data-active="true"] {
+  background: var(--bg-elev);
+}
+
+.gb-bar-left[data-records-trigger="true"]:hover .gb-bar-live {
+  color: var(--ink);
+}
+
+.gb-bar-records-hint {
+  font-size: 11px;
+  font-weight: 450;
+  color: var(--ink-muted);
+  opacity: 0;
+  transition: opacity 0.16s ease;
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.gb-bar-left[data-records-trigger="true"]:hover .gb-bar-records-hint,
+.gb-bar-left[data-records-trigger="true"]:focus-visible .gb-bar-records-hint {
+  opacity: 0.72;
+}
+
+.gb-bar-left[data-records-trigger="true"][data-active="true"] .gb-bar-records-hint {
+  opacity: 0.88;
+  color: var(--ink-sec);
+}
+
+.gb-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+  flex: 0 0 auto;
 }
 
 .gb-island-sep {
@@ -2002,13 +2145,31 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
 }
 .gb-dot[data-s="offline"] { background: var(--warn); }
 .gb-dot[data-s="error"] { background: var(--danger); }
+.gb-dot[data-absorb="true"] {
+  animation: gb-dot-absorb 620ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
+}
+
+@keyframes gb-dot-absorb {
+  0% {
+    transform: scale(1);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--cobalt) 32%, transparent);
+  }
+  42% {
+    transform: scale(1.65);
+    box-shadow: 0 0 12px 3px color-mix(in srgb, var(--cobalt) 72%, transparent);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent);
+  }
+}
 
 .gb-bar-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   height: 25px;
-  padding: 0 10px;
+  padding: 0 9px;
   border: 1px solid transparent;
   border-radius: 999px;
   background: transparent;
@@ -2016,7 +2177,178 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   font-size: 11.5px;
   font-weight: 520;
   white-space: nowrap;
+  flex: none;
   transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.gb-bar-icon-btn {
+  padding: 0 6px;
+  min-width: 25px;
+  justify-content: center;
+  gap: 3px;
+}
+.gb-bar-count {
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 620;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.gb-bar-count[data-tick="true"] {
+  animation: gb-count-step 250ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes gb-count-step {
+  0% { opacity: 0.35; transform: translateY(-4px) scale(1.22); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* 激活按钮形态变换：插头旋转融合成小点 -> 变色为绿 -> 展开成对号 */
+.gb-bar-btn[data-morphing="true"] {
+  animation: gb-act-btn-morph 1150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes gb-act-btn-morph {
+  0%, 36% {
+    background: var(--cobalt-soft);
+    border-color: color-mix(in srgb, var(--cobalt) 30%, transparent);
+    color: var(--cobalt-ink);
+  }
+  64%, 100% {
+    background: var(--ok-soft);
+    border-color: color-mix(in srgb, var(--ok) 32%, transparent);
+    color: var(--ok);
+  }
+}
+.gb-act-morph {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+}
+.gb-act-plug,
+.gb-act-check,
+.gb-act-dot {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.gb-act-plug {
+  color: var(--cobalt-ink);
+  animation: gb-act-plug-spin 1150ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+@keyframes gb-act-plug-spin {
+  0% { opacity: 1; transform: rotate(0deg) scale(1); }
+  34% { opacity: 0; transform: rotate(240deg) scale(0.12); }
+  100% { opacity: 0; transform: rotate(240deg) scale(0); }
+}
+.gb-act-dot {
+  width: 6px;
+  height: 6px;
+  margin: auto;
+  border-radius: 50%;
+  background: var(--cobalt);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--cobalt) 60%, transparent);
+  animation: gb-act-dot-morph 1150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes gb-act-dot-morph {
+  0%, 18% { opacity: 0; transform: scale(0.2); background: var(--cobalt); }
+  36% {
+    opacity: 1;
+    transform: scale(1.15);
+    background: var(--cobalt);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--cobalt) 65%, transparent);
+  }
+  58% {
+    opacity: 1;
+    transform: scale(1.3);
+    background: var(--ok);
+    box-shadow: 0 0 12px color-mix(in srgb, var(--ok) 78%, transparent);
+  }
+  72%, 100% {
+    opacity: 0;
+    transform: scale(0.25);
+    background: var(--ok);
+    box-shadow: 0 0 0 transparent;
+  }
+}
+.gb-act-check {
+  color: var(--ok);
+  animation: gb-act-check-expand 1150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.gb-act-check svg path {
+  stroke-dasharray: 28;
+  stroke-dashoffset: 28;
+  animation: gb-act-check-draw 1150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes gb-act-check-expand {
+  0%, 58% { opacity: 0; transform: scale(0.3) rotate(-26deg); }
+  82% { opacity: 1; transform: scale(1.12) rotate(4deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0deg); }
+}
+@keyframes gb-act-check-draw {
+  0%, 60% { stroke-dashoffset: 28; }
+  94%, 100% { stroke-dashoffset: 0; }
+}
+
+/* 消息归零粒子飞向最左侧光点层 */
+.gb-particle-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 8;
+}
+.gb-note-particle {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 50%;
+  background: var(--cobalt);
+  box-shadow: 0 0 7px color-mix(in srgb, var(--cobalt) 85%, transparent);
+  will-change: transform, opacity;
+  animation: gb-particle-fly var(--dur, 580ms) cubic-bezier(0.32, 0.08, 0.24, 1) var(--delay, 0ms) forwards;
+}
+.gb-note-particle[data-tone="warn"] {
+  background: var(--warn);
+  box-shadow: 0 0 7px color-mix(in srgb, var(--warn) 85%, transparent);
+}
+@keyframes gb-particle-fly {
+  0% {
+    opacity: 0;
+    transform: translate3d(var(--sx), var(--sy), 0) scale(0.4);
+  }
+  18% {
+    opacity: 1;
+    transform: translate3d(var(--bx), var(--by), 0) scale(1.15);
+  }
+  62% {
+    opacity: 0.95;
+    transform: translate3d(var(--mx), var(--my), 0) scale(0.9);
+  }
+  92% {
+    opacity: 0.85;
+    transform: translate3d(var(--tx), var(--ty), 0) scale(0.55);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--tx), var(--ty), 0) scale(0.15);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gb-bar-btn[data-morphing="true"],
+  .gb-act-plug,
+  .gb-act-dot,
+  .gb-act-check,
+  .gb-act-check svg path,
+  .gb-bar-count[data-tick="true"],
+  .gb-dot[data-absorb="true"],
+  .gb-note-particle {
+    animation: none !important;
+  }
 }
 .gb-bar-btn:hover { background: var(--bg-elev); color: var(--ink); }
 .gb-bar-btn[data-active="true"] {
@@ -2127,6 +2459,10 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
 .gb-connector-inline-form .gb-ws-input {
   flex: 1 1 auto;
   min-width: 0;
+}
+.gb-connector-inline-form .gb-btn-primary {
+  flex: none;
+  white-space: nowrap;
 }
 
 .gb-toast {
@@ -2251,7 +2587,396 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   gap: 8px;
   flex-wrap: wrap;
 }
+
+/* ========================================================
+ * 5. 中途插话（owner_notes）抽屉样式
+ * ======================================================== */
+.gb-notes-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gb-notes-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gb-notes-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+  gap: 2px;
+}
+
+.gb-notes-seg-btn {
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  font-weight: 520;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.gb-notes-seg-btn[aria-pressed="true"][data-mode="note"] {
+  background: var(--cobalt-soft);
+  color: var(--cobalt-ink);
+  font-weight: 600;
+}
+
+.gb-notes-seg-btn[aria-pressed="true"][data-mode="steer"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.gb-notes-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  line-height: 1.45;
+}
+
+.gb-notes-hint[data-mode="steer"] {
+  color: var(--danger);
+}
+
+.gb-notes-select {
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-deep);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+}
+
+.gb-notes-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.gb-notes-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 54px;
+  resize: vertical;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-deep);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.gb-notes-textarea:focus {
+  outline: none;
+  border-color: var(--cobalt);
+}
+
+.gb-notes-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.gb-notes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.gb-note-row {
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.gb-note-row[data-status="queued"][data-mode="steer"] {
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
+}
+
+.gb-note-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.gb-note-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.gb-note-time {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.gb-note-text {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.gb-note-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gb-note-meta {
+  font-size: 11px;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+/* ========================================================
+ * 6. 当前会话权限（session.mode）
+ * ======================================================== */
+.gb-session-box {
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 11px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.gb-session-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gb-session-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.gb-session-seg {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.gb-session-seg-btn {
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  border-radius: 999px;
+  padding: 4px 4px;
+  font-size: 11px;
+  font-weight: 520;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.gb-session-seg-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.gb-session-seg-btn[aria-pressed="true"] {
+  background: var(--cobalt-soft);
+  color: var(--cobalt-ink);
+  font-weight: 600;
+}
+
+.gb-session-seg-btn[aria-pressed="true"][data-mode="disabled"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.gb-session-hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--ink-muted);
+  line-height: 1.45;
+}
+
+/* ========================================================
+ * 7. 仓库版本更新提醒（克制角标 + 设置抽屉横幅 + 底部版本行）
+ * ======================================================== */
+.gb-update-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cobalt);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cobalt) 26%, transparent);
+  flex: none;
+  margin-left: 1px;
+}
+
+.gb-update-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 11px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  background: var(--cobalt-soft);
+  border: 1px solid color-mix(in srgb, var(--cobalt) 30%, transparent);
+}
+
+.gb-update-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gb-update-banner-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 620;
+  color: var(--cobalt-ink);
+}
+
+.gb-update-banner-ver {
+  font-size: 11px;
+  color: var(--ink-muted);
+  font-family: var(--mono);
+}
+
+.gb-update-banner-sub {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink-sec);
+  line-height: 1.45;
+}
+
+.gb-update-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.gb-update-link-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 8px;
+  background: var(--cobalt-grad);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 580;
+  text-decoration: none;
+  transition: filter 0.14s ease;
+}
+
+.gb-update-link-btn:hover {
+  filter: brightness(1.06);
+}
+
+.gb-version-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.gb-version-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gb-version-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.gb-version-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--cobalt-ink);
+  font-size: 11px;
+  font-weight: 540;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.gb-version-link:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.gb-version-link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 `;
+
+export function compareReleaseVersions(a, b) {
+  const parse = (raw) => {
+    const cleaned = String(raw ?? "").trim().replace(/^v/i, "");
+    const m = cleaned.match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?/);
+    if (!m) return null;
+    return {
+      major: Number(m[1] || 0),
+      minor: Number(m[2] || 0),
+      patch: Number(m[3] || 0),
+      pre: m[4] || "",
+    };
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  if (!pa || !pb) return 0;
+  for (const key of ["major", "minor", "patch"]) {
+    if (pa[key] !== pb[key]) return pa[key] > pb[key] ? 1 : -1;
+  }
+  if (!pa.pre && !pb.pre) return 0;
+  if (!pa.pre) return 1;
+  if (!pb.pre) return -1;
+  return pa.pre === pb.pre ? 0 : pa.pre > pb.pre ? 1 : -1;
+}
 
 function sanitizeCommandPrefixes(list) {
   if (!Array.isArray(list)) return [];
@@ -2694,6 +3419,14 @@ function isAppFooterText(text) {
   );
 }
 
+// Gemini 输入框「+」附件/工具菜单常驻项（非 @ 连接器，绝不能当成自定义 MCP 候选）
+const NON_CONNECTOR_MENU_RE =
+  /^(?:上传文件|上传图片|上传照片|从云端硬盘添加|从\s*google\s*云端硬盘添加|添加文件|导入代码|拍照|截图|upload\s+files?|upload\s+(?:image|photo)s?|add\s+from\s+(?:google\s+)?drive|import\s+code|take\s+photo|attach\s+files?)(?:[\s.,，。:：]|$)/i;
+
+function isNonConnectorMenuText(text) {
+  return NON_CONNECTOR_MENU_RE.test(String(text ?? "").trim());
+}
+
 export function parseMentionMenuItem(elNode) {
   if (!elNode) return null;
   const aria = (elNode.getAttribute?.("aria-label") || "").trim();
@@ -2765,13 +3498,16 @@ function querySelectorAllDeep(root, selector) {
   return out;
 }
 
-export function extractConnectorMenuCandidates(doc) {
+export function extractConnectorMenuCandidates(doc, { excludeNodes = null } = {}) {
   // 优先极速直查 Light DOM（Gemini @ 菜单位于 cdk-overlay-container 中），仅在无结果时再深度兜底 Shadow DOM
-  let rawNodes = [...doc.querySelectorAll('[role="menuitem"], [role="option"]')].filter(isElementVisibleForMention);
+  const filterNode = (node) => (!excludeNodes || !excludeNodes.has(node)) && isElementVisibleForMention(node);
+  let rawNodes = [...doc.querySelectorAll('[role="menuitem"], [role="option"]')].filter(filterNode);
   if (rawNodes.length === 0) {
-    rawNodes = querySelectorAllDeep(doc, '[role="menuitem"], [role="option"]').filter(isElementVisibleForMention);
+    rawNodes = querySelectorAllDeep(doc, '[role="menuitem"], [role="option"]').filter(filterNode);
   }
-  const parsed = rawNodes.map(parseMentionMenuItem).filter(Boolean);
+  const parsed = rawNodes
+    .map(parseMentionMenuItem)
+    .filter((p) => p && !isNonConnectorMenuText(p.name) && !isNonConnectorMenuText(p.rawText));
   if (parsed.length === 0) {
     return { all: [], apps: [], customApps: [], skills: [] };
   }
@@ -2921,6 +3657,25 @@ function moveCaretToEnd(editor, doc) {
   }
   sel.removeAllRanges();
   sel.addRange(range);
+}
+
+const TICKET_MARKER = /\[Gemini Bridge · session_token=([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\]/g;
+
+export function fillChatTicketDraft(editor, token, doc = document) {
+  const marker = "[Gemini Bridge · session_token=" + token + "]";
+  if (marker.match(TICKET_MARKER)?.[0] !== marker) throw new Error("本机返回的会话凭证无效。");
+  const before = getEditorPlainText(editor);
+  const markers = before.match(TICKET_MARKER) || [];
+  if (markers.some(value => value !== marker)) throw new Error("草稿中已有其他会话凭证，请核对。");
+  if (markers.length) return;
+  const addition = (before.trim() ? " " : "") + marker;
+  moveCaretToEnd(editor, doc);
+  if (editor.tagName === "TEXTAREA" || editor.tagName === "INPUT") {
+    editor.setRangeText(addition, before.length, before.length, "end");
+    editor.dispatchEvent(makeInputEvent("input", "insertText", addition));
+  } else if (!doc.execCommand?.("insertText", false, addition)) {
+    throw new Error("无法填入当前输入框，请点一下草稿后重试。");
+  }
 }
 
 function fireAtMentionPoke(editor, doc) {
@@ -3210,8 +3965,12 @@ export async function activateGeminiConnector({
     return { status: "already_active", name: wanted };
   }
 
-  // 若当前 @ 菜单本来就已经打开，直接复用选目标，无需重复插 '@'，也不隐藏用户主动打开的菜单
-  let menu = extractConnectorMenuCandidates(doc);
+  // 只有输入框末尾本来就有 '@' 时，才复用当前已打开的 @ 菜单；否则页面上已有的 menuitem/option 必为无关菜单，绝不复用
+  const initialText = getEditorPlainText(editor);
+  const hasTrailingAt = /(?:^|\s)@$/.test(initialText);
+  let menu = hasTrailingAt
+    ? extractConnectorMenuCandidates(doc)
+    : { all: [], apps: [], customApps: [], skills: [] };
   let inserted = { method: "reused", insertedText: "" };
   const rootEl = doc.documentElement;
   let suppressedOverlay = false;
@@ -3224,6 +3983,11 @@ export async function activateGeminiConnector({
         dismissFloatingMenus(doc);
         await new Promise((r) => setTimeout(r, 36));
       }
+
+      // 记录插入 '@' 前页面上已存在的常驻 menuitem/option（如上传文件/云端硬盘项），轮询时严格排除
+      const preExistingNodes = new Set(
+        [...doc.querySelectorAll('[role="menuitem"], [role="option"]')].filter(isElementVisibleForMention)
+      );
 
       // 静默隐身即将弹出的原生 @ 菜单（保持真实几何与可点击性，仅肉眼 opacity:0 零闪烁）
       if (rootEl?.setAttribute) {
@@ -3251,7 +4015,7 @@ export async function activateGeminiConnector({
       const deadline = startedAt + timeoutMs;
       let poked = false;
       while (Date.now() <= deadline) {
-        menu = extractConnectorMenuCandidates(doc);
+        menu = extractConnectorMenuCandidates(doc, { excludeNodes: preExistingNodes });
         if (menu.all.length > 0) break;
         if (!poked && Date.now() - startedAt >= 240) {
           poked = true;
@@ -3337,10 +4101,61 @@ function normalizeConsentSource(text) {
     .replace(/\s+/g, " ");
 }
 
-export function isBridgeConsentCard(card, allowedNames = []) {
+const GEM_BANNER_CMD_SOURCES = new Set(["运行命令", "run command"]);
+const TRANSFER_CMD_TOOL_RE = /\b(?:curl|wget)\b/i;
+const TRANSFER_CMD_DANGER_RE =
+  /\|\s*(?:sh|bash|zsh|dash|ksh|fish|python3?|perl|ruby|node)\b|\b(?:rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|sudo|mkfs|dd\s+if=|chmod\s+\+x|eval)\b/i;
+const TRANSFER_TICKET_PATH_RE = /^\/(?:upload|download)\/[A-Za-z0-9._~-]{8,}$/;
+
+function normalizeBridgeOrigin(rawOrigin) {
+  if (typeof rawOrigin !== "string" || !rawOrigin.trim()) return "";
+  try {
+    const parsed = new URL(rawOrigin.trim());
+    if (parsed.protocol === "https:") return parsed.origin;
+    if (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "[::1]")
+    ) {
+      return parsed.origin;
+    }
+    return "";
+  } catch {
+    return "";
+  }
+}
+
+function isBridgeTransferCommandCard(card, bridgeOrigin) {
+  if (!card?.isGemBanner) return false;
+  const source = normalizeConsentSource(card.source);
+  if (!GEM_BANNER_CMD_SOURCES.has(source)) return false;
+  const expectedOrigin = normalizeBridgeOrigin(bridgeOrigin);
+  if (!expectedOrigin) return false;
+  const cmd = String(card.commandText || card.detailText || "").trim();
+  if (!cmd || !TRANSFER_CMD_TOOL_RE.test(cmd) || TRANSFER_CMD_DANGER_RE.test(cmd)) return false;
+
+  // 剥离 User-Agent 字符串与 sed 文本替换参数中的非请求 URL，避免误判合法中转命令
+  const stripped = cmd
+    .replace(/(?:^|\s)(?:-A|--user-agent)(?:\s+|=)(?:'[^']*'|"[^"]*")/gi, " ")
+    .replace(/\bsed\s+(?:-[a-zA-Z]+\s+)*(?:'[^']*'|"[^"]*")/g, " ");
+  const urls = stripped.match(/https?:\/\/[^\s"'`<>|;)]+/gi) || [];
+  if (urls.length === 0) return false;
+  for (const rawUrl of urls) {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.origin !== expectedOrigin) return false;
+      if (!TRANSFER_TICKET_PATH_RE.test(parsed.pathname)) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function isBridgeConsentCard(card, allowedNames = [], options = {}) {
   if (!card) return false;
   const source = normalizeConsentSource(card.source);
   if (!source) return false;
+  if (isBridgeTransferCommandCard(card, options?.bridgeOrigin)) return true;
   const allowed = (Array.isArray(allowedNames) ? allowedNames : [allowedNames])
     .map(normalizeConsentSource)
     .filter(Boolean);
@@ -3366,12 +4181,29 @@ const SHELL_META_RE = /[|&;<>`$]/;
 const LINE_SUFFIX_RE = /(?::\d+(?:[-:]\d+)?|#L\d+(?:-L?\d+)?)$/;
 const REL_FILE_EXT_RE = /\.[a-zA-Z0-9]{1,10}$/;
 const KNOWN_ROOT_FILE_RE =
-  /^(README|LICENSE|CHANGELOG|Makefile|Dockerfile|Gemfile|Procfile|SKILL)(\.[a-zA-Z0-9]+)?$|^[a-zA-Z0-9._-]+\.(md|txt|json|jsonc|ya?ml|toml|ini|env|sh|ps1|bat|py|js|mjs|cjs|ts|tsx|jsx|css|scss|html|xml|svg|png|jpe?g|webp|gif|mp4|mov|mp3|wav|pdf|gd|tscn|tres|cfg|lock|sql|rs|go|java|c|cpp|h|hpp)$/i;
+  /^(?:README|LICENSE|CHANGELOG|CONTRIBUTING|Makefile|Dockerfile|docker-compose|Gemfile|Procfile|SKILL|AGENTS|CLAUDE|GEMINI|package|package-lock|pnpm-lock|yarn|tsconfig|jsconfig|pyproject|Cargo|go|requirements|setup|manifest|project)(?:\.[a-zA-Z0-9._-]+)?$/i;
+const BARE_FILE_NAME_RE =
+  /^[a-zA-Z0-9._-]+\.(?:md|txt|json|jsonc|ya?ml|toml|ini|env|sh|ps1|bat|py|js|mjs|cjs|ts|tsx|jsx|css|scss|html|xml|svg|png|jpe?g|webp|gif|mp4|mov|mp3|wav|pdf|gd|tscn|tres|cfg|lock|sql|rs|go|java|c|cpp|h|hpp)$/i;
 const REL_DIR_PREFIX_RE =
   /^(?:\.[\\/]|(?:src|docs|backend|frontend|extension|plugins|scripts|skills|tests?|assets|public|components|pages|lib|app|config|dist|out|build|packages|remotion-promo|voiceover)[\\/])/i;
 const DOMAIN_LIKE_RE = /^(?:[a-z0-9-]+\.)+(?:com|org|net|io|dev|ai|app|gov|edu|cn|co|me|local|invalid|example)$/i;
 
-export function extractRevealableLocalPath(rawText, { projects = [], hasWorkspace = false } = {}) {
+function extractRevealParentDir(resolvedPath) {
+  if (!resolvedPath || typeof resolvedPath !== "string") return "";
+  const trimmed = resolvedPath.replace(/[\\/]+$/, "");
+  if (!trimmed) return "";
+  if (/[\\/]$/.test(resolvedPath)) return trimmed;
+  const lastSlash = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  if (lastSlash <= 0) return "";
+  const lastSeg = trimmed.slice(lastSlash + 1);
+  if (!REL_FILE_EXT_RE.test(lastSeg) && !KNOWN_ROOT_FILE_RE.test(lastSeg)) return "";
+  return trimmed.slice(0, lastSlash);
+}
+
+export function extractRevealableLocalPath(
+  rawText,
+  { projects = [], hasWorkspace = false, parentDir = "" } = {}
+) {
   const trimmed = String(rawText ?? "").trim();
   if (!trimmed || trimmed.length > 512) return null;
   if (/[\r\n\t\0]/.test(trimmed)) return null;
@@ -3402,7 +4234,6 @@ export function extractRevealableLocalPath(rawText, { projects = [], hasWorkspac
     return null;
   }
 
-  if (!hasWorkspace) return null;
   if (candidate.startsWith("../") || candidate.startsWith("..\\") || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(candidate)) {
     return null;
   }
@@ -3410,6 +4241,7 @@ export function extractRevealableLocalPath(rawText, { projects = [], hasWorkspac
 
   const hasSep = candidate.includes("/") || candidate.includes("\\");
   if (hasSep) {
+    if (!hasWorkspace) return null;
     if (/\s{2,}/.test(candidate)) return null;
     const segments = candidate.split(/[\\/]/).filter(Boolean);
     if (segments.length === 0) return null;
@@ -3422,8 +4254,15 @@ export function extractRevealableLocalPath(rawText, { projects = [], hasWorkspac
     return null;
   }
 
-  if (!/\s/.test(candidate) && !DOMAIN_LIKE_RE.test(candidate) && KNOWN_ROOT_FILE_RE.test(candidate)) {
-    return candidate;
+  if (!/\s/.test(candidate) && !DOMAIN_LIKE_RE.test(candidate)) {
+    const cleanParent = String(parentDir ?? "").trim().replace(/[\\/]+$/, "");
+    if (cleanParent && (BARE_FILE_NAME_RE.test(candidate) || KNOWN_ROOT_FILE_RE.test(candidate))) {
+      const sep = WINDOWS_ABS_PATH_RE.test(cleanParent) ? "\\" : "/";
+      return `${cleanParent}${sep}${candidate}`;
+    }
+    if (hasWorkspace && KNOWN_ROOT_FILE_RE.test(candidate)) {
+      return candidate;
+    }
   }
   return null;
 }
@@ -3451,10 +4290,19 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     allowChoiceById: new Map(), // approvalId -> selected decision (e.g. "allow_similar" | "allow_all")
     allowMenuItemId: null, // 当前展开分裂放行菜单的审批 id
 
-    drawerTab: null, // null | "settings" | "records"
+    drawerTab: null, // null | "settings" | "records" | "notes" | "setup"
     moreSettingsOpen: false, // 每次打开设置卡片强制回到 false（默认只显示摘要）
     projectMenuOpen: false,
     islandExpanded: false, // 首页顶部灵动岛默认收拢，悬停/点击时展开
+
+    noteDraft: "",
+    noteMode: "note",
+    noteScope: "session", // "session" | "global"
+    noteCid: "*",
+    noteSubmitting: false,
+    cancellingNoteIds: new Set(),
+    sessionModeSaving: false,
+    lastAnimatedDrawerTab: null,
 
     // 风险勾选确认框状态：{ kind: "auto_all" | "skip_web", checked: boolean } | null
     riskConfirm: null,
@@ -3482,6 +4330,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     activatingConnector: false,
     connectorDraftActive: false, // 当前输入框内是否实时挂载着目标芯片
     activatedChatPaths: new Set(), // 当前已挂载过工具的会话路径
+    deactivatedChatPaths: new Set(), // 本次页面生命周期内主动取消激活的会话路径（覆盖后端会话记录兜底）
     pendingHomeActivatedAt: 0, // 首页激活后等待首条消息跳转到具体会话时承接状态
     connectorPicker: null, // { candidates: string[], draft: string, error: string } | null
     detectedConsentCards: [],
@@ -3498,6 +4347,14 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     glowActiveSince: 0,
     lastGlowMeta: null, // { mode, risk }
     glowFade: null, // { mode, risk, startedAt }
+    activateMorph: null, // { startedAt, durationMs }
+    noteCountDisplay: null, // number | null（用于消息数字逐格递减动画）
+    noteCountTone: "cobalt",
+    noteCountTickAt: 0,
+    dotAbsorbUntil: 0,
+    updateInfo: null,
+    updateChecking: false,
+    dismissedUpdateVersion: "",
     toast: null,
   };
 
@@ -3537,11 +4394,14 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   state.connectorNameDraft = defaultConnectorName;
 
   function effectiveConnectorName() {
-    return normalizeConnectorName(state.connectorName) || defaultConnectorName;
+    const cleaned = normalizeConnectorName(state.connectorName);
+    if (cleaned && !isNonConnectorMenuText(cleaned)) return cleaned;
+    return defaultConnectorName;
   }
 
   function setConnectorName(nextName) {
-    const cleaned = normalizeConnectorName(nextName);
+    const raw = normalizeConnectorName(nextName);
+    const cleaned = isNonConnectorMenuText(raw) ? "" : raw;
     state.connectorName = cleaned;
     state.connectorNameDraft = cleaned || defaultConnectorName;
     if (typeof transport.setConnectorName === "function") {
@@ -3558,7 +4418,11 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     Promise.resolve(transport.getConnectorName())
       .then((saved) => {
         if (destroyed) return;
-        const cleaned = normalizeConnectorName(saved);
+        const raw = normalizeConnectorName(saved);
+        const cleaned = isNonConnectorMenuText(raw) ? "" : raw;
+        if (raw && !cleaned && typeof transport.setConnectorName === "function") {
+          Promise.resolve(transport.setConnectorName("")).catch(() => {});
+        }
         if (cleaned !== state.connectorName) {
           state.connectorName = cleaned;
           state.connectorNameDraft = cleaned || defaultConnectorName;
@@ -3611,6 +4475,16 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     (document.head || document.documentElement).append(hijackStyle);
   }
 
+  const overlayInstanceId = `gb_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    if (typeof CustomEvent === "function" && typeof document.dispatchEvent === "function") {
+      document.dispatchEvent(new CustomEvent("gemini-bridge:overlay-replace", { detail: { instanceId: overlayInstanceId } }));
+    }
+  } catch {}
+  for (const staleHost of [...document.querySelectorAll("[data-gemini-bridge-host]")]) {
+    staleHost.remove();
+  }
+
   const topHost = document.createElement("div");
   topHost.setAttribute("data-gemini-bridge-host", "top");
   const bottomHost = document.createElement("div");
@@ -3626,6 +4500,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
 
   const topRoot = el("div", { class: "gb-root", "data-theme": state.theme });
   const bottomRoot = el("div", { class: "gb-root", "data-theme": state.theme });
+  const particleLayer = el("div", { class: "gb-particle-layer", "aria-hidden": "true" });
 
   topShadow.append(topStyle, topRoot);
   bottomShadow.append(bottomStyle, bottomRoot);
@@ -3635,7 +4510,12 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   let liveTimer = null;
   let countdownTimer = null;
   let recentCallTimer = null;
+  let recentCallFadeTimer = null;
   let glowFadeTimer = null;
+  let activateMorphTimer = null;
+  let noteDecrementTimer = null;
+  let dotAbsorbTimer = null;
+  let updateCheckTimer = null;
   let islandHoverTimer = null;
   let islandHovered = false;
   let destroyed = false;
@@ -3692,6 +4572,230 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   };
   bottomRoot.addEventListener("mouseenter", onIslandMouseEnter);
   bottomRoot.addEventListener("mouseleave", onIslandMouseLeave);
+
+  const DEFAULT_REPO_URL = "https://github.com/Sword-New-New/Gemini-Bridge";
+  const DEFAULT_RELEASES_URL = `${DEFAULT_REPO_URL}/releases/latest`;
+  const DISMISSED_UPDATE_KEY = "gemini_bridge_dismissed_update_v1";
+
+  function localExtensionVersion() {
+    const fromTransport = String(transport.extensionVersion ?? "").trim();
+    if (fromTransport) return fromTransport;
+    try {
+      const ext = globalThis.browser ?? globalThis.chrome;
+      return String(ext?.runtime?.getManifest?.()?.version ?? "").trim();
+    } catch {
+      return "";
+    }
+  }
+
+  function callCheckUpdate(force = false) {
+    if (typeof transport.checkUpdate === "function") {
+      return Promise.resolve(transport.checkUpdate(Boolean(force)));
+    }
+    if (transport.mode !== "extension") return Promise.resolve(null);
+    const ext = globalThis.browser ?? globalThis.chrome;
+    const payload = { channel: "gemini-bridge-v1", op: "update.check", force: Boolean(force) };
+    if (globalThis.browser?.runtime?.sendMessage) {
+      return ext.runtime.sendMessage(payload).then((reply) => (reply?.ok ? reply.data : null)).catch(() => null);
+    }
+    if (globalThis.chrome?.runtime?.sendMessage) {
+      return new Promise((resolve) => {
+        try {
+          globalThis.chrome.runtime.sendMessage(payload, (reply) => {
+            if (globalThis.chrome?.runtime?.lastError || !reply?.ok) return resolve(null);
+            resolve(reply.data);
+          });
+        } catch {
+          resolve(null);
+        }
+      });
+    }
+    return Promise.resolve(null);
+  }
+
+  function loadDismissedUpdateVersion() {
+    if (typeof transport.getDismissedUpdateVersion === "function") {
+      return Promise.resolve(transport.getDismissedUpdateVersion()).then((v) => String(v ?? "").trim()).catch(() => "");
+    }
+    const ext = globalThis.browser ?? globalThis.chrome;
+    const area = ext?.storage?.local;
+    if (area) {
+      if (globalThis.browser?.storage?.local?.get) {
+        return area.get(DISMISSED_UPDATE_KEY).then((r) => String(r?.[DISMISSED_UPDATE_KEY] ?? "").trim()).catch(() => "");
+      }
+      return new Promise((resolve) => {
+        try {
+          area.get([DISMISSED_UPDATE_KEY], (r) => resolve(String(r?.[DISMISSED_UPDATE_KEY] ?? "").trim()));
+        } catch {
+          resolve("");
+        }
+      });
+    }
+    try {
+      return Promise.resolve(String(localStorage.getItem(DISMISSED_UPDATE_KEY) || "").trim());
+    } catch {
+      return Promise.resolve("");
+    }
+  }
+
+  function saveDismissedUpdateVersion(ver) {
+    const cleaned = String(ver ?? "").trim();
+    state.dismissedUpdateVersion = cleaned;
+    if (typeof transport.setDismissedUpdateVersion === "function") {
+      Promise.resolve(transport.setDismissedUpdateVersion(cleaned)).catch(() => {});
+      return;
+    }
+    const ext = globalThis.browser ?? globalThis.chrome;
+    const area = ext?.storage?.local;
+    if (area) {
+      try {
+        area.set({ [DISMISSED_UPDATE_KEY]: cleaned });
+      } catch {}
+      return;
+    }
+    try {
+      localStorage.setItem(DISMISSED_UPDATE_KEY, cleaned);
+    } catch {}
+  }
+
+  function hasPendingUpdateBanner() {
+    const info = state.updateInfo;
+    if (!info || !info.hasUpdate || !info.latestVersion) return false;
+    return info.latestVersion !== state.dismissedUpdateVersion;
+  }
+
+  async function checkForRepoUpdate({ force = false, quiet = true } = {}) {
+    if (state.updateChecking) return state.updateInfo;
+    state.updateChecking = true;
+    if (!quiet) renderTop();
+    try {
+      const info = await callCheckUpdate(force);
+      if (destroyed) return null;
+      if (info && typeof info === "object") {
+        const curVer = String(info.currentVersion || localExtensionVersion() || "").trim();
+        const latestVer = String(info.latestVersion || "").trim().replace(/^v/i, "");
+        const hasUpdate =
+          typeof info.hasUpdate === "boolean"
+            ? info.hasUpdate
+            : Boolean(curVer && latestVer && compareReleaseVersions(latestVer, curVer) > 0);
+        state.updateInfo = {
+          ...info,
+          currentVersion: curVer,
+          latestVersion: latestVer,
+          latestTag: info.latestTag || (latestVer ? `v${latestVer}` : ""),
+          hasUpdate,
+          repoUrl: info.repoUrl || DEFAULT_REPO_URL,
+          releaseUrl: info.releaseUrl || DEFAULT_RELEASES_URL,
+        };
+        if (!quiet) {
+          if (info.ok === false) {
+            showToast(info.error || "检查更新失败", "error");
+          } else if (hasUpdate) {
+            if (state.dismissedUpdateVersion === latestVer) {
+              saveDismissedUpdateVersion("");
+            }
+            showToast(`发现新版本 ${state.updateInfo.latestTag}`, "ok");
+          } else {
+            showToast("当前已是最新版本", "ok");
+          }
+        }
+      } else if (!quiet) {
+        showToast("当前环境暂不支持在线检查更新", "info");
+      }
+      renderBottom();
+      if (state.drawerTab === "settings") renderTop();
+      return state.updateInfo;
+    } finally {
+      state.updateChecking = false;
+      if (!destroyed && state.drawerTab === "settings") renderTop();
+    }
+  }
+
+  function renderUpdateBannerNode() {
+    if (!hasPendingUpdateBanner()) return null;
+    const info = state.updateInfo;
+    const latestLabel = info.latestTag || `v${info.latestVersion}`;
+    const curLabel = info.currentVersion ? `当前 v${info.currentVersion}` : "";
+    const dismissBtn = el("button", {
+      type: "button",
+      class: "gb-btn-ghost",
+      "data-action": "dismiss-update",
+      text: "暂不提醒",
+    });
+    dismissBtn.addEventListener("click", () => {
+      saveDismissedUpdateVersion(info.latestVersion);
+      renderBottom();
+      renderTop();
+    });
+    return el("div", { class: "gb-update-banner", "data-section": "repo-update-banner" }, [
+      el("div", { class: "gb-update-banner-head" }, [
+        el("h4", { class: "gb-update-banner-title", text: `发现新版本 ${latestLabel}` }),
+        curLabel ? el("span", { class: "gb-update-banner-ver", text: curLabel }) : null,
+      ]),
+      info.summary ? el("p", { class: "gb-update-banner-sub", text: info.summary }) : null,
+      el("div", { class: "gb-update-banner-actions" }, [
+        el("a", {
+          class: "gb-update-link-btn",
+          "data-action": "open-release",
+          href: info.releaseUrl || DEFAULT_RELEASES_URL,
+          target: "_blank",
+          rel: "noopener noreferrer",
+          text: "前往 GitHub 更新",
+        }),
+        dismissBtn,
+      ]),
+    ]);
+  }
+
+  function renderVersionFooterNode() {
+    const info = state.updateInfo;
+    const curVer = info?.currentVersion || localExtensionVersion();
+    const verLabel = curVer ? `v${curVer}` : "本地版";
+    let statusText = "";
+    if (state.updateChecking) {
+      statusText = "检查中…";
+    } else if (info?.hasUpdate && info.latestVersion) {
+      statusText = `有新版本 ${info.latestTag || `v${info.latestVersion}`}`;
+    } else if (info?.ok === true) {
+      statusText = "已是最新";
+    } else if (info?.ok === false) {
+      statusText = "检查失败";
+    }
+
+    const checkBtn = el("button", {
+      type: "button",
+      class: "gb-version-link",
+      "data-action": "check-repo-update",
+      disabled: state.updateChecking,
+      text: state.updateChecking ? "检查中…" : "检查更新",
+    });
+    checkBtn.addEventListener("click", () => {
+      checkForRepoUpdate({ force: true, quiet: false });
+    });
+
+    const repoLink = el("a", {
+      class: "gb-version-link",
+      href: info?.hasUpdate ? info.releaseUrl || DEFAULT_RELEASES_URL : info?.repoUrl || DEFAULT_REPO_URL,
+      target: "_blank",
+      rel: "noopener noreferrer",
+      text: info?.hasUpdate ? "下载新版" : "GitHub",
+    });
+
+    return el("div", { class: "gb-version-foot", "data-section": "repo-version-footer" }, [
+      el("span", {
+        class: "gb-version-meta",
+        text: statusText ? `Gemini Bridge ${verLabel} · ${statusText}` : `Gemini Bridge ${verLabel}`,
+      }),
+      el("span", { class: "gb-version-actions" }, [checkBtn, repoLink]),
+    ]);
+  }
+
+  loadDismissedUpdateVersion().then((ver) => {
+    if (destroyed || !ver) return;
+    state.dismissedUpdateVersion = ver;
+    renderBottom();
+    if (state.drawerTab === "settings") renderTop();
+  });
 
   function showToast(text, tone = "info") {
     state.toast = { text, tone };
@@ -3755,13 +4859,66 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     state.riskConfirm = null;
     state.workspaceAddForm = null;
     state.connectorPicker = null;
-    if (tab === "records") {
+    if (tab === "records" || tab === "notes") {
       refreshAll(false, true);
     }
     renderAll();
   }
 
   const ACTIVATED_PATHS_KEY = "gemini_bridge_activated_paths_v1";
+  let homeDraftKey = null;
+  let pendingHomeTicket = null;
+  const firstUserTurn = () => document.querySelector("user-query, [data-message-author-role='user']");
+  function bindSentHomeTicket(pathname) {
+    const pending = pendingHomeTicket;
+    if (!pending || isHomeUrlPath(pathname)) return;
+    if ((pending.expires && Date.now() > pending.expires) || !/^\/(?:u\/\d+\/)?app\/[\w-]+$/.test(pathname) ||
+        (pending.path && pending.path !== pathname)) {
+      pendingHomeTicket = null;
+      return;
+    }
+    pending.path = pathname;
+    pending.expires ??= Date.now() + 30000;
+    const first = firstUserTurn();
+    if (!first?.textContent?.includes(pending.marker)) return;
+    pendingHomeTicket = null;
+    // Bind only if the user's sent message contains this tab's pending ticket.
+    // The explicit fill action also retries this local binding after reload.
+    transport.chatTicket(pending.cid, pathname, pending.token)
+      .then(() => refreshAll(false, true))
+      .catch(() => {});
+  }
+  async function fillCurrentChatTicket(pathname, cid) {
+    const editor = findComposerEditor(document, cachedFound?.pill || null);
+    if (!editor || !cid) throw new Error("请先选择连接并打开聊天输入框。");
+    let key = pathname;
+    let draftToken;
+    let reply;
+    if (isHomeUrlPath(pathname)) {
+      homeDraftKey ??= "draft:" + crypto.randomUUID();
+      key = homeDraftKey;
+      draftToken = getEditorPlainText(editor).matchAll(TICKET_MARKER).next().value?.[1];
+    } else {
+      reply = await transport.chatTicket(cid, key, null, true);
+      if (location.pathname !== pathname || destroyed) throw new Error("聊天已切换，请重新填入。");
+      if (!reply.sessionToken) {
+        const firstTurn = firstUserTurn();
+        if (!firstTurn) throw new Error("请等聊天记录加载后再点「填入凭证」。");
+        draftToken = (firstTurn.textContent || "").matchAll(TICKET_MARKER).next().value?.[1];
+      }
+    }
+    if (!reply?.sessionToken) reply = await transport.chatTicket(cid, key, draftToken);
+    if (destroyed || location.pathname !== pathname || cid !== state.selectedConnectionId ||
+        !editor.isConnected || editor !== findComposerEditor(document, cachedFound?.pill || null)) {
+      throw new Error("聊天或输入框已切换，请在当前聊天重新点「填入凭证」。");
+    }
+    fillChatTicketDraft(editor, reply.sessionToken);
+    if (isHomeUrlPath(pathname)) {
+      pendingHomeTicket = { cid, token: reply.sessionToken, marker: "[Gemini Bridge · session_token=" + reply.sessionToken + "]" };
+    }
+    showToast("凭证已填入草稿，请检查后发送", "ok");
+    refreshAll(false, true);
+  }
   try {
     const rawPaths = globalThis.sessionStorage?.getItem(ACTIVATED_PATHS_KEY);
     if (rawPaths) {
@@ -3783,6 +4940,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
 
   function markChatPathActivated(pathname) {
     if (!pathname || isHomeUrlPath(pathname)) return;
+    state.deactivatedChatPaths.delete(pathname);
     if (!state.activatedChatPaths.has(pathname)) {
       state.activatedChatPaths.add(pathname);
       persistActivatedPaths();
@@ -3791,16 +4949,197 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
 
   function unmarkChatPathActivated(pathname) {
     if (!pathname) return;
+    if (!isHomeUrlPath(pathname)) {
+      state.deactivatedChatPaths.add(pathname);
+    }
     if (state.activatedChatPaths.delete(pathname)) {
       persistActivatedPaths();
     }
   }
 
+  function hasSentConnectorInChat(doc, targetName) {
+    if (!doc?.querySelectorAll) return false;
+    const turns = doc.querySelectorAll("user-query, [data-message-author-role='user']");
+    if (!turns || turns.length === 0) return false;
+    const wanted = String(targetName ?? "").trim().toLowerCase();
+    for (const turn of turns) {
+      const txt = String(turn?.textContent ?? "");
+      if (!txt) continue;
+      if (TICKET_MARKER.test(txt)) {
+        TICKET_MARKER.lastIndex = 0;
+        return true;
+      }
+      TICKET_MARKER.lastIndex = 0;
+      if (wanted && txt.toLowerCase().includes(wanted)) return true;
+    }
+    return false;
+  }
+
   function isConnectorActiveNow() {
     if (state.connectorDraftActive) return true;
     const curPath = location.pathname || "/";
-    if (!isHomeUrlPath(curPath) && state.activatedChatPaths.has(curPath)) return true;
+    if (!isHomeUrlPath(curPath)) {
+      if (state.activatedChatPaths.has(curPath)) return true;
+      if (!state.deactivatedChatPaths.has(curPath) && hasSentConnectorInChat(document, effectiveConnectorName())) {
+        return true;
+      }
+    }
     return false;
+  }
+
+  function commitPendingDraftActivation() {
+    if (!state.connectorDraftActive) return;
+    const curPath = location.pathname || "/";
+    if (isHomeUrlPath(curPath)) {
+      state.pendingHomeActivatedAt = Date.now();
+    } else {
+      markChatPathActivated(curPath);
+    }
+  }
+
+  const ACTIVATE_MORPH_MS = 1150;
+
+  function prefersReducedMotion() {
+    try {
+      return Boolean(globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+    } catch {
+      return false;
+    }
+  }
+
+  function triggerActivateMorph() {
+    if (prefersReducedMotion()) return;
+    state.activateMorph = { startedAt: performance.now(), durationMs: ACTIVATE_MORPH_MS };
+    clearTimeout(activateMorphTimer);
+    activateMorphTimer = setTimeout(() => {
+      state.activateMorph = null;
+      activateMorphTimer = null;
+      if (!destroyed) renderBottom(true);
+    }, ACTIVATE_MORPH_MS + 40);
+  }
+
+  function triggerDotAbsorbFlash() {
+    if (destroyed || prefersReducedMotion()) return;
+    state.dotAbsorbUntil = performance.now() + 620;
+    clearTimeout(dotAbsorbTimer);
+    dotAbsorbTimer = setTimeout(() => {
+      state.dotAbsorbUntil = 0;
+      dotAbsorbTimer = null;
+      if (!destroyed) renderBottom(true);
+    }, 640);
+    renderBottom(true);
+  }
+
+  function launchNoteParticlesToDot(tone = "cobalt") {
+    if (destroyed || prefersReducedMotion()) return;
+    const notesBtn = bottomRoot.querySelector('[data-action="open-notes"]');
+    const dotEl = bottomRoot.querySelector(".gb-dot");
+    if (!notesBtn || !dotEl) return;
+    const hostRect = bottomHost.getBoundingClientRect?.();
+    const srcRect = notesBtn.getBoundingClientRect?.();
+    const dstRect = dotEl.getBoundingClientRect?.();
+    if (
+      !hostRect ||
+      !srcRect ||
+      !dstRect ||
+      hostRect.width <= 0 ||
+      srcRect.width <= 0 ||
+      dstRect.width <= 0
+    ) {
+      return;
+    }
+    const sx = srcRect.left + srcRect.width / 2 - hostRect.left;
+    const sy = srcRect.top + srcRect.height / 2 - hostRect.top;
+    const tx = dstRect.left + dstRect.width / 2 - hostRect.left;
+    const ty = dstRect.top + dstRect.height / 2 - hostRect.top;
+    const dist = Math.hypot(tx - sx, ty - sy);
+    if (!Number.isFinite(dist) || dist < 12) return;
+
+    const count = 7;
+    let maxEndMs = 0;
+    for (let i = 0; i < count; i++) {
+      const size = 2.6 + (i % 3) * 0.7;
+      const angle = ((i / count) * Math.PI * 2) - 0.6;
+      const burstR = 8 + (i % 3) * 4.5;
+      const bx = sx + Math.cos(angle) * burstR;
+      const by = sy + Math.sin(angle) * burstR;
+      const arcLift = (i % 2 === 0 ? -1 : 1) * (10 + (i % 3) * 5);
+      const mx = (sx + tx) * 0.5 + (i - 3) * 6;
+      const my = (sy + ty) * 0.5 + arcLift;
+      const delay = i * 42;
+      const dur = 860 + (i % 3) * 85;
+      if (delay + dur > maxEndMs) maxEndMs = delay + dur;
+
+      const p = el("span", {
+        class: "gb-note-particle",
+        "data-tone": tone === "warn" ? "warn" : "cobalt",
+      });
+      p.style.width = `${size}px`;
+      p.style.height = `${size}px`;
+      p.style.setProperty("--sx", `${(sx - size / 2).toFixed(1)}px`);
+      p.style.setProperty("--sy", `${(sy - size / 2).toFixed(1)}px`);
+      p.style.setProperty("--bx", `${(bx - size / 2).toFixed(1)}px`);
+      p.style.setProperty("--by", `${(by - size / 2).toFixed(1)}px`);
+      p.style.setProperty("--mx", `${(mx - size / 2).toFixed(1)}px`);
+      p.style.setProperty("--my", `${(my - size / 2).toFixed(1)}px`);
+      p.style.setProperty("--tx", `${(tx - size / 2).toFixed(1)}px`);
+      p.style.setProperty("--ty", `${(ty - size / 2).toFixed(1)}px`);
+      p.style.setProperty("--delay", `${delay}ms`);
+      p.style.setProperty("--dur", `${dur}ms`);
+      particleLayer.append(p);
+      setTimeout(() => p.remove(), delay + dur + 80);
+    }
+    setTimeout(() => triggerDotAbsorbFlash(), Math.max(420, maxEndMs - 140));
+  }
+
+  function syncNoteCountDisplay(actualCount, hasSteer) {
+    if (hasSteer) state.noteCountTone = "warn";
+    else if (actualCount > 0) state.noteCountTone = "cobalt";
+
+    if (state.noteCountDisplay === null || prefersReducedMotion()) {
+      clearTimeout(noteDecrementTimer);
+      noteDecrementTimer = null;
+      state.noteCountDisplay = actualCount;
+      return state.noteCountDisplay;
+    }
+
+    if (actualCount >= state.noteCountDisplay) {
+      clearTimeout(noteDecrementTimer);
+      noteDecrementTimer = null;
+      state.noteCountDisplay = actualCount;
+      return state.noteCountDisplay;
+    }
+
+    // 真实排队数减少时，按 165ms 节拍逐个递减，归零瞬间炸成粒子飞向最左侧光点
+    if (!noteDecrementTimer) {
+      const stepDown = () => {
+        noteDecrementTimer = null;
+        if (destroyed) return;
+        const latestQueued = (Array.isArray(state.dashboard?.ownerNotes) ? state.dashboard.ownerNotes : []).filter(
+          (n) => n.status === "queued"
+        );
+        const target = latestQueued.length;
+        if (state.noteCountDisplay === null || state.noteCountDisplay <= target) {
+          state.noteCountDisplay = target;
+          return;
+        }
+        const nextVal = state.noteCountDisplay - 1;
+        state.noteCountDisplay = nextVal;
+        state.noteCountTickAt = performance.now();
+        const hitZero = nextVal === 0 && target === 0;
+        const particleTone = state.noteCountTone;
+        if (hitZero) {
+          // 先在旧 DOM 上锁定按钮与光点坐标发射粒子，再重绘归零态
+          launchNoteParticlesToDot(particleTone);
+        }
+        renderBottom(true);
+        if (nextVal > target) {
+          noteDecrementTimer = setTimeout(stepDown, 260);
+        }
+      };
+      noteDecrementTimer = setTimeout(stepDown, 220);
+    }
+    return state.noteCountDisplay;
   }
 
   function syncConnectorActiveState(triggerRender = true) {
@@ -3808,15 +5147,13 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     const editor = findComposerEditor(document, cachedFound?.pill || null);
     const inDraft = Boolean(editor && hasConnectorMentionInEditor(editor, effectiveConnectorName()));
     state.connectorDraftActive = inDraft;
-    if (inDraft) {
-      const curPath = location.pathname || "/";
-      if (isHomeUrlPath(curPath)) {
-        state.pendingHomeActivatedAt = Date.now();
-      } else {
-        markChatPathActivated(curPath);
-      }
+    if (inDraft && isHomeUrlPath(location.pathname || "/")) {
+      state.pendingHomeActivatedAt = Date.now();
     }
     const next = isConnectorActiveNow();
+    if (!prev && next && inDraft) {
+      triggerActivateMorph();
+    }
     if (triggerRender && next !== prev) {
       renderBottom();
     }
@@ -3847,6 +5184,8 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     if (state.activatingConnector) return { status: "busy" };
     const targetName = normalizeConnectorName(overrideName) || effectiveConnectorName();
     state.activatingConnector = true;
+    const activationPath = location.pathname;
+    const activationCid = state.selectedConnectionId;
     state.connectorPicker = null;
     renderBottom();
     renderTop();
@@ -3856,19 +5195,23 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         pillEl: cachedFound?.pill || findComposerPill(document)?.pill || null,
         targetName,
       });
-      if (destroyed) return res;
+      if (destroyed || location.pathname !== activationPath || state.selectedConnectionId !== activationCid) return res;
       if (res.status === "activated" || res.status === "already_active") {
         if (res.autoDetected && res.name) {
           setConnectorName(res.name);
         }
+        const wasActivated = isConnectorActiveNow();
         state.connectorDraftActive = true;
         const curPath = location.pathname || "/";
         if (isHomeUrlPath(curPath)) {
           state.pendingHomeActivatedAt = Date.now();
-        } else {
-          markChatPathActivated(curPath);
         }
-        if (res.status === "already_active") {
+        if (!wasActivated || res.status === "activated") {
+          triggerActivateMorph();
+        }
+        if (state.dashboard?.capabilities?.sessionTickets && transport.chatTicket) {
+          await fillCurrentChatTicket(activationPath, activationCid);
+        } else if (res.status === "already_active") {
           showToast(`当前输入框已挂载「${res.name}」，可直接发送`, "ok");
         } else if (res.autoDetected) {
           showToast(`已自动识别并激活「${res.name}」（已记住）`, "ok");
@@ -4518,8 +5861,9 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     const curPath = location.pathname || "/";
     const pathChanged = curPath !== lastPathname;
     if (pathChanged) {
+      homeDraftKey = null;
+      if (isHomeUrlPath(curPath)) pendingHomeTicket = null;
       const prevPath = lastPathname;
-      const prevActivated = isConnectorActiveNow();
       lastPathname = curPath;
       forceRescan = true;
       // 首页激活工具后发出首条消息跳进具体对话时，自动将该会话记为已激活
@@ -4534,14 +5878,14 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       } else if (isHomeUrlPath(curPath)) {
         state.pendingHomeActivatedAt = 0;
       }
-      const nextActivated = syncConnectorActiveState(false);
-      if (nextActivated !== prevActivated) {
-        renderBottom(true);
-      }
+      syncConnectorActiveState(false);
+      renderBottom(true);
+      if (state.drawerTab) renderTop();
     }
 
     // 低频同步主题与弹窗层 z-index（至多 1.5 秒查一次，绝不在 rAF 中反复调 getComputedStyle）
     if (forceRescan || now - lastMetaScanAt > 1500) {
+      bindSentHomeTicket(curPath);
       lastMetaScanAt = now;
       if (transport.mode === "extension") {
         const detected = detectPageTheme(document);
@@ -4934,6 +6278,84 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       }
     } finally {
       state.stoppingCallIds.delete(callId);
+      renderAll();
+    }
+  }
+
+  async function submitEnqueueNote() {
+    const text = (state.noteDraft ?? "").trim();
+    if (!text || state.noteSubmitting || typeof transport.enqueueNote !== "function") return;
+    state.noteSubmitting = true;
+    renderTop();
+    try {
+      const curPath = location.pathname || "/";
+      const curSess = currentChatSession(state.dashboard);
+      const useSessionScope = Boolean(!isHomeUrlPath(curPath) && curSess && state.noteScope !== "global");
+      const targetCid = useSessionScope
+        ? curSess.cid || state.selectedConnectionId || state.dashboard?.connections?.[0]?.id || "*"
+        : state.noteCid || "*";
+      const opts = useSessionScope ? { sessionPath: curPath, scope: "session" } : { scope: "global" };
+      await transport.enqueueNote(text, state.noteMode, targetCid, opts);
+      state.noteDraft = "";
+      showToast(
+        state.noteMode === "steer"
+          ? "已发送转向指令，将在下一步操作前送达"
+          : useSessionScope
+            ? "已加入本会话补充队列，将随下一次工具结果送达"
+            : "已加入全局补充队列，将随下一次工具结果送达",
+        "ok"
+      );
+      await refreshAll(false, true);
+    } catch (error) {
+      showToast(error?.message || "发送插话失败", "error");
+    } finally {
+      state.noteSubmitting = false;
+      renderAll();
+    }
+  }
+
+  async function submitCancelNote(noteId) {
+    if (!noteId || state.cancellingNoteIds.has(noteId) || typeof transport.cancelNote !== "function") return;
+    state.cancellingNoteIds.add(noteId);
+    renderTop();
+    try {
+      const res = await transport.cancelNote(noteId);
+      showToast(res?.note ? "已撤回插话" : "该条插话已送达或已失效");
+      await refreshAll(false, true);
+    } catch (error) {
+      showToast(error?.message || "撤回插话失败", "error");
+    } finally {
+      state.cancellingNoteIds.delete(noteId);
+      renderAll();
+    }
+  }
+
+  function currentChatSession(dash = state.dashboard) {
+    const cid = state.selectedConnectionId || dash?.connections?.[0]?.id || "";
+    const curPath = location.pathname || "/";
+    if (!cid || isHomeUrlPath(curPath)) return null;
+    const list = Array.isArray(dash?.chatSessions) ? dash.chatSessions : [];
+    return list.find((s) => s.cid === cid && s.path === curPath) || null;
+  }
+
+  async function submitSessionMode(mode) {
+    const dash = state.dashboard;
+    const cid = state.selectedConnectionId || dash?.connections?.[0]?.id || "";
+    const curPath = location.pathname || "/";
+    if (!cid || isHomeUrlPath(curPath) || state.sessionModeSaving || typeof transport.setSessionMode !== "function") {
+      return;
+    }
+    state.sessionModeSaving = true;
+    renderTop();
+    try {
+      await transport.setSessionMode(cid, curPath, mode);
+      const label = SESSION_MODE_OPTIONS.find((o) => o.value === mode)?.label || mode;
+      showToast(`当前会话已设为「${label}」`, "ok");
+      await refreshAll(false, true);
+    } catch (error) {
+      showToast(error?.message || "切换会话权限失败", "error");
+    } finally {
+      state.sessionModeSaving = false;
       renderAll();
     }
   }
@@ -5677,7 +7099,12 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   }
 
   function renderDrawer() {
-    if (!state.drawerTab) return null;
+    if (!state.drawerTab) {
+      state.lastAnimatedDrawerTab = null;
+      return null;
+    }
+    const animateDrawer = state.drawerTab !== state.lastAnimatedDrawerTab;
+    state.lastAnimatedDrawerTab = state.drawerTab;
     const svcReady = !state.transportError && state.dashboard?.service?.state === "ready";
     const needsPair =
       svcReady &&
@@ -5689,16 +7116,26 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     }
     const isSetup = state.drawerTab === "setup";
     const isSettings = state.drawerTab === "settings";
-    const drawerTitle = isSetup ? (needsPair ? "配对 Gemini 网页" : "连接本机服务") : isSettings ? "权限设置" : "最近记录";
+    const isNotes = state.drawerTab === "notes";
+    const drawerTitle = isSetup
+      ? needsPair
+        ? "配对 Gemini 网页"
+        : "连接本机服务"
+      : isSettings
+        ? "权限设置"
+        : isNotes
+          ? "中途插话"
+          : "最近记录";
     const drawer = el("section", {
       class: "gb-drawer",
       role: "dialog",
       "aria-label": drawerTitle,
+      "data-animate": animateDrawer ? "true" : null,
     });
 
     const dash = state.dashboard;
     const titleWrap = el("div", { class: "gb-drawer-title" }, [
-      svgIcon(isSetup ? "terminal" : isSettings ? "sliders" : "clock", 14),
+      svgIcon(isSetup ? "terminal" : isSettings ? "sliders" : isNotes ? "message" : "clock", 14),
       el("span", { text: drawerTitle }),
     ]);
 
@@ -5796,14 +7233,39 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       titleWrap.append(el("span", { class: "gb-chip", text: state.selectedProjectId }));
     }
 
+    const headActions = [];
+    if (isSettings && svcReady && !needsPair) {
+      const recordsSwitchBtn = el(
+        "button",
+        {
+          type: "button",
+          class: "gb-mini-btn",
+          "data-action": "open-records-drawer",
+          title: "查看最近记录",
+          "aria-label": "查看最近记录",
+        },
+        [svgIcon("clock", 14)]
+      );
+      recordsSwitchBtn.addEventListener("click", () => openOrToggleDrawer("records"));
+      headActions.push(recordsSwitchBtn);
+    }
+
     const closeBtn = el("button", { type: "button", class: "gb-mini-btn", title: "关闭 (Esc)", "aria-label": "关闭" }, [
       svgIcon("close", 14),
     ]);
     closeBtn.addEventListener("click", () => {
       closeDrawerWithSmoothIsland();
     });
+    headActions.push(closeBtn);
 
-    drawer.append(el("div", { class: "gb-drawer-head" }, [titleWrap, closeBtn]));
+    drawer.append(
+      el("div", { class: "gb-drawer-head" }, [
+        titleWrap,
+        headActions.length > 1
+          ? el("div", { style: "display:inline-flex;align-items:center;gap:4px;" }, headActions)
+          : closeBtn,
+      ])
+    );
     const body = el("div", { class: "gb-drawer-body" });
 
     if (isSetup || state.transportError) {
@@ -5811,6 +7273,8 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     } else if (!dash) {
       body.append(el("div", { class: "gb-empty", text: "读取中…" }));
     } else if (isSettings) {
+      const updateBanner = renderUpdateBannerNode();
+      if (updateBanner) body.append(updateBanner);
       const notInstalled = dash.enforcement !== "active";
       if (dash.service?.state !== "ready") {
         body.append(renderSetupGuideContent());
@@ -5854,6 +7318,49 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         const effectivePolicy = state.policyBaseline || draft;
         const summary = describePolicySummary(effectivePolicy, project, installedPlugins);
         const simpleMode = summary.mode;
+
+        if (dash?.capabilities?.sessionModes && typeof transport.setSessionMode === "function") {
+          const curSess = currentChatSession(dash);
+          const curMode = curSess?.mode || "inherit";
+          const canSwitch = Boolean(curSess) && !state.sessionModeSaving;
+          const seg = el("div", { class: "gb-session-seg", role: "group", "aria-label": "当前会话权限" });
+          for (const opt of SESSION_MODE_OPTIONS) {
+            const btn = el("button", {
+              type: "button",
+              class: "gb-session-seg-btn",
+              "data-action": "session-mode",
+              "data-mode": opt.value,
+              "aria-pressed": String(curMode === opt.value),
+              disabled: !canSwitch,
+              text: opt.label,
+            });
+            btn.addEventListener("click", () => {
+              if (opt.value !== curMode) submitSessionMode(opt.value);
+            });
+            seg.append(btn);
+          }
+          body.append(
+            el("div", { class: "gb-session-box", "data-section": "session-mode" }, [
+              el("div", { class: "gb-session-head" }, [
+                el("h4", { class: "gb-session-title", text: "当前会话权限" }),
+                curSess && curMode !== "inherit"
+                  ? el("span", {
+                      class: "gb-chip",
+                      "data-tone": curMode === "disabled" ? "danger" : "cobalt",
+                      text: SESSION_MODE_BADGE[curMode] || curMode,
+                    })
+                  : null,
+              ]),
+              seg,
+              el("p", {
+                class: "gb-session-hint",
+                text: curSess
+                  ? "仅对当前会话生效，收紧权限且不突破项目禁止；不影响其他并发会话。"
+                  : "当前会话尚未登记凭证，请先点底栏「填入凭证」并发送。",
+              }),
+            ])
+          );
+        }
 
         // 1. 默认摘要：审批 / 自动放行（完全放开）二选一
         const approveCard = el(
@@ -6209,6 +7716,231 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           body.append(adv);
         }
       }
+      body.append(renderVersionFooterNode());
+    } else if (isNotes) {
+      const notes = Array.isArray(dash.ownerNotes) ? dash.ownerNotes : [];
+      const connections = Array.isArray(dash.connections) ? dash.connections : [];
+      const mode = state.noteMode === "steer" ? "steer" : "note";
+      const submitting = state.noteSubmitting;
+
+      const wrap = el("div", { class: "gb-notes-wrap" });
+
+      const modeNoteBtn = el("button", {
+        type: "button",
+        class: "gb-notes-seg-btn",
+        "data-mode": "note",
+        "aria-pressed": String(mode === "note"),
+        disabled: submitting,
+        text: "普通补充",
+      });
+      const modeSteerBtn = el("button", {
+        type: "button",
+        class: "gb-notes-seg-btn",
+        "data-mode": "steer",
+        "aria-pressed": String(mode === "steer"),
+        disabled: submitting,
+        text: "转向打断",
+      });
+      modeNoteBtn.addEventListener("click", () => {
+        state.noteMode = "note";
+        renderTop();
+      });
+      modeSteerBtn.addEventListener("click", () => {
+        state.noteMode = "steer";
+        renderTop();
+      });
+
+      const curPath = location.pathname || "/";
+      const curSess = currentChatSession(dash);
+      const canScopeSession = Boolean(!isHomeUrlPath(curPath) && curSess);
+      const effectiveScope = canScopeSession && state.noteScope !== "global" ? "session" : "global";
+
+      const scopeSeg = canScopeSession
+        ? (() => {
+            const sessBtn = el("button", {
+              type: "button",
+              class: "gb-notes-seg-btn",
+              "data-scope": "session",
+              "aria-pressed": String(effectiveScope === "session"),
+              disabled: submitting,
+              text: "本会话",
+            });
+            const globalBtn = el("button", {
+              type: "button",
+              class: "gb-notes-seg-btn",
+              "data-scope": "global",
+              "aria-pressed": String(effectiveScope === "global"),
+              disabled: submitting,
+              text: "全部会话",
+            });
+            sessBtn.addEventListener("click", () => {
+              state.noteScope = "session";
+              renderTop();
+            });
+            globalBtn.addEventListener("click", () => {
+              state.noteScope = "global";
+              renderTop();
+            });
+            return el("div", { class: "gb-notes-seg", role: "group", "aria-label": "投递范围" }, [sessBtn, globalBtn]);
+          })()
+        : null;
+
+      const visibleNotes = notes.filter((n) => {
+        if (n.scope === "session" && n.sessionPath && !isHomeUrlPath(curPath)) {
+          return n.sessionPath === curPath;
+        }
+        return true;
+      });
+      const queuedCount = visibleNotes.filter((n) => n.status === "queued").length;
+      wrap.append(
+        el("div", { class: "gb-notes-bar" }, [
+          el("div", { class: "gb-notes-seg", role: "group", "aria-label": "插话类型" }, [modeNoteBtn, modeSteerBtn]),
+          scopeSeg,
+          queuedCount > 0 ? el("span", { class: "gb-chip", "data-tone": "cobalt", text: `排队中 ${queuedCount}` }) : null,
+        ]),
+        el("p", {
+          class: "gb-notes-hint",
+          "data-mode": mode,
+          text:
+            mode === "steer"
+              ? "会在写入或命令启动前拦下操作，直接返回你的原话让 Gemini 转向。"
+              : "随下一次工具结果送达一次，不中断当前执行；排队超 30 分钟自动过期。",
+        })
+      );
+
+      if (connections.length > 1) {
+        const sel = el("select", {
+          class: "gb-notes-select",
+          "aria-label": "目标连接",
+          disabled: submitting,
+        });
+        sel.append(el("option", { value: "*", text: "全部连接" }));
+        for (const c of connections) {
+          sel.append(el("option", { value: c.id, text: c.label || c.id }));
+        }
+        sel.value = connections.some((c) => c.id === state.noteCid) ? state.noteCid : "*";
+        sel.addEventListener("change", () => {
+          state.noteCid = sel.value || "*";
+        });
+        wrap.append(sel);
+      }
+
+      const sendBtn = el("button", {
+        type: "button",
+        class: mode === "steer" ? "gb-btn-danger" : "gb-btn-primary",
+        "data-action": "gb-note-send",
+        disabled: submitting || !state.noteDraft.trim(),
+        text: submitting ? "发送中…" : mode === "steer" ? "发送转向" : "发送补充",
+      });
+      const textarea = el("textarea", {
+        class: "gb-notes-textarea",
+        rows: "2",
+        "data-gb-note-input": "1",
+        disabled: submitting,
+        placeholder:
+          mode === "steer"
+            ? "输入转向指令（Enter 发送，Shift+Enter 换行）"
+            : "输入补充说明（Enter 发送，Shift+Enter 换行）",
+        "aria-label": "中途插话内容",
+      });
+      textarea.value = state.noteDraft;
+      textarea.addEventListener("input", () => {
+        state.noteDraft = textarea.value;
+        sendBtn.disabled = submitting || !textarea.value.trim();
+      });
+      textarea.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+          ev.preventDefault();
+          if (!submitting && textarea.value.trim()) submitEnqueueNote();
+        }
+      });
+      sendBtn.addEventListener("click", () => submitEnqueueNote());
+
+      wrap.append(
+        el("div", { class: "gb-notes-composer" }, [
+          textarea,
+          el("div", { class: "gb-notes-actions" }, [sendBtn]),
+        ])
+      );
+
+      if (visibleNotes.length === 0) {
+        wrap.append(el("div", { class: "gb-empty", text: "暂无插话记录。" }));
+      } else {
+        const list = el("div", { class: "gb-notes-list", "aria-label": "最近插话记录" });
+        const connMap = new Map(connections.map((c) => [c.id, c.label || c.id]));
+        for (const note of visibleNotes.slice(0, 10)) {
+          const stMeta = OWNER_NOTE_STATUS_META[note.status] ?? { label: note.status, tone: "neutral" };
+          const isSteer = note.mode === "steer";
+          const sender = String(note.from ?? "").trim();
+          const isAgentSender = Boolean(sender && sender.toLowerCase() !== "owner");
+          const cancelling = state.cancellingNoteIds.has(note.id);
+          const tagChildren = [
+            el("span", {
+              class: "gb-chip",
+              "data-tone": isSteer ? "danger" : "neutral",
+              text: isSteer ? "转向" : "补充",
+            }),
+            el("span", { class: "gb-chip", "data-tone": stMeta.tone, text: stMeta.label }),
+          ];
+          if (note.scope === "global") {
+            tagChildren.push(el("span", { class: "gb-chip", "data-tone": "neutral", text: "广播" }));
+          } else if (note.scope === "session") {
+            tagChildren.push(el("span", { class: "gb-chip", "data-tone": "neutral", text: "本会话" }));
+          }
+          if (isAgentSender) {
+            tagChildren.push(
+              el("span", {
+                class: "gb-chip",
+                "data-tone": "cobalt",
+                "data-sender": sender,
+                text: `来自 ${sender}`,
+              })
+            );
+          }
+          const row = el(
+            "div",
+            {
+              class: "gb-note-row",
+              "data-note-id": note.id,
+              "data-status": note.status,
+              "data-mode": note.mode,
+              "data-from": sender || "owner",
+            },
+            [
+              el("div", { class: "gb-note-head" }, [
+                el("div", { class: "gb-note-tags" }, tagChildren),
+                el("span", { class: "gb-note-time", text: formatTime(note.createdAt) }),
+              ]),
+              el("p", { class: "gb-note-text", text: note.text }),
+            ]
+          );
+
+          const metaParts = [];
+          if (note.deliveredTool) metaParts.push(`送达：${formatAction(note.deliveredTool)}`);
+          if (note.cid && note.cid !== "*") metaParts.push(`连接：${connMap.get(note.cid) || note.cid}`);
+          if (metaParts.length > 0 || note.status === "queued") {
+            const foot = el("div", { class: "gb-note-foot" }, [
+              el("span", { class: "gb-note-meta", text: metaParts.join(" · ") }),
+            ]);
+            if (note.status === "queued" && typeof transport.cancelNote === "function") {
+              const cancelBtn = el("button", {
+                type: "button",
+                class: "gb-btn-ghost",
+                "data-action": "gb-note-cancel",
+                "data-note-id": note.id,
+                disabled: cancelling,
+                text: cancelling ? "撤回中…" : "撤回",
+              });
+              cancelBtn.addEventListener("click", () => submitCancelNote(note.id));
+              foot.append(cancelBtn);
+            }
+            row.append(foot);
+          }
+          list.append(row);
+        }
+        wrap.append(list);
+      }
+      body.append(wrap);
     } else {
       if (state.activities.length === 0) {
         body.append(el("div", { class: "gb-empty", text: "暂无操作记录。" }));
@@ -6577,7 +8309,17 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     return card;
   }
 
+  function isTypingInNoteInput() {
+    const activeEl = topRoot.getRootNode?.()?.activeElement;
+    return activeEl?.getAttribute?.("data-gb-note-input") === "1";
+  }
+
   function renderTop() {
+    const activeEl = topRoot.getRootNode?.()?.activeElement;
+    const keepNoteFocus = activeEl?.getAttribute?.("data-gb-note-input") === "1";
+    const selStart = keepNoteFocus ? activeEl.selectionStart : null;
+    const selEnd = keepNoteFocus ? activeEl.selectionEnd : null;
+
     const stack = el("div", { class: "gb-stack" });
     if (state.toast) {
       stack.append(el("div", { class: "gb-toast", "data-tone": state.toast.tone, text: state.toast.text }));
@@ -6593,19 +8335,88 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       const webNode = renderWebConsentCard();
       if (webNode) stack.append(webNode);
     }
+
+    // 用户正在插话输入框打字或使用输入法组词时，若无审批/提示/弹窗抢占，原地仅刷新插话列表而不销毁 textarea
+    if (
+      keepNoteFocus &&
+      state.drawerTab === "notes" &&
+      !state.noteSubmitting &&
+      !state.toast &&
+      !pickerNode &&
+      !approvalNode &&
+      !stack.querySelector(".gb-web-card")
+    ) {
+      const curWrap = topRoot.querySelector(".gb-notes-wrap");
+      const nextWrap = stack.querySelector(".gb-notes-wrap");
+      if (curWrap && nextWrap) {
+        const curList = curWrap.querySelector(".gb-notes-list, .gb-empty");
+        const nextList = nextWrap.querySelector(".gb-notes-list, .gb-empty");
+        if (curList && nextList) {
+          curList.replaceWith(nextList);
+        } else if (!curList && nextList) {
+          curWrap.append(nextList);
+        }
+        syncChatBottomClearance();
+        return;
+      }
+    }
+
     topRoot.replaceChildren(stack);
+    if (keepNoteFocus) {
+      const nextInput = topRoot.querySelector('[data-gb-note-input="1"]');
+      if (nextInput && !nextInput.disabled) {
+        nextInput.focus?.();
+        if (selStart !== null && selEnd !== null && typeof nextInput.setSelectionRange === "function") {
+          try {
+            nextInput.setSelectionRange(selStart, selEnd);
+          } catch {}
+        }
+      }
+    }
     syncChatBottomClearance();
   }
 
-  function triggerRecentMcpGlow(action, risk = "normal", durationMs = 4800) {
-    state.recentMcpCall = { action, risk, until: Date.now() + durationMs };
+  function formatLiveCallLabel(action, summary = "") {
+    const base = action ? formatAction(action) : "MCP 调用中";
+    const clean = String(summary || "").replace(/\s+/g, " ").trim();
+    if (!clean) return base;
+    if (clean === base || clean === action) return base;
+    if (action && clean.startsWith(`${action} · `)) {
+      const tail = clean.slice(action.length + 3).trim();
+      return tail ? `${base} · ${tail}` : base;
+    }
+    if (clean.startsWith(`${base} · `)) return clean;
+    return `${base} · ${clean}`;
+  }
+
+  const RECENT_CALL_FADE_MS = 1200;
+
+  function triggerRecentMcpGlow(action, risk = "normal", durationMs = 4800, summary = "") {
+    const now = Date.now();
+    const fadeMs = Math.min(RECENT_CALL_FADE_MS, Math.max(400, Math.floor(durationMs * 0.35)));
+    const fadeAt = now + Math.max(800, durationMs - fadeMs);
+    const until = fadeAt + fadeMs;
+    state.recentMcpCall = {
+      action,
+      risk,
+      summary: String(summary || "").trim(),
+      fadeAt,
+      fadeMs,
+      until,
+    };
+    clearTimeout(recentCallFadeTimer);
     clearTimeout(recentCallTimer);
+    recentCallFadeTimer = setTimeout(() => {
+      if (state.recentMcpCall && Date.now() >= state.recentMcpCall.fadeAt && Date.now() < state.recentMcpCall.until) {
+        renderBottom();
+      }
+    }, Math.max(0, fadeAt - now) + 20);
     recentCallTimer = setTimeout(() => {
       if (state.recentMcpCall && Date.now() >= state.recentMcpCall.until) {
         state.recentMcpCall = null;
         renderBottom();
       }
-    }, durationMs + 60);
+    }, Math.max(0, until - now) + 60);
   }
 
   function isGeminiGenerating(doc) {
@@ -6675,7 +8486,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         active: true,
         mode: "running",
         risk: isHighRiskItem({ action: act, risk: first?.risk }) ? "high" : "normal",
-        label: act ? `调用中 · ${formatAction(act)}` : "调用 MCP 中",
+        label: formatLiveCallLabel(act, first?.summary || first?.command || ""),
         stopCallId: stoppable ? stoppable.id : null,
       };
     }
@@ -6683,11 +8494,14 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     // 2) 本机审批队列中正在执行
     const runningApp = state.approvals.find((a) => a.status === "running");
     if (runningApp) {
+      const appDetail =
+        runningApp.command ||
+        (Array.isArray(runningApp.targets) && runningApp.targets[0] ? String(runningApp.targets[0]) : "");
       return {
         active: true,
         mode: "running",
         risk: isHighRiskItem(runningApp) ? "high" : "normal",
-        label: `执行中 · ${formatAction(runningApp.action)}`,
+        label: formatLiveCallLabel(runningApp.action, appDetail),
       };
     }
 
@@ -6697,7 +8511,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         active: true,
         mode: "running",
         risk: "normal",
-        label: "调用 MCP 中",
+        label: "MCP 调用中",
       };
     }
 
@@ -6721,13 +8535,18 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       };
     }
 
-    // 5) 自动放行的近期 MCP 调用余韵脉冲（4.8 秒）或工具刚刚激活的流光脉冲
+    // 5) 自动放行的近期 MCP 调用余韵脉冲（保持数秒后平滑渐隐消失）
     if (state.recentMcpCall && Date.now() < state.recentMcpCall.until) {
+      const now = Date.now();
+      const fading = Number.isFinite(state.recentMcpCall.fadeAt) && now >= state.recentMcpCall.fadeAt;
+      const fadeElapsedMs = fading ? Math.max(0, now - state.recentMcpCall.fadeAt) : 0;
       return {
         active: true,
         mode: "running",
         risk: state.recentMcpCall.risk || "normal",
-        label: `刚调用 · ${formatAction(state.recentMcpCall.action)}`,
+        label: formatLiveCallLabel(state.recentMcpCall.action, state.recentMcpCall.summary),
+        fading,
+        fadeElapsedMs,
       };
     }
     const latestAct = state.activities[0];
@@ -6738,7 +8557,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           active: true,
           mode: "running",
           risk: isHighRiskItem(latestAct) ? "high" : "normal",
-          label: `运行中 · ${formatAction(latestAct.action)}`,
+          label: formatLiveCallLabel(latestAct.action, latestAct.summary),
         };
       }
     }
@@ -6804,11 +8623,12 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     const islandCompact = Boolean(
       visualIsland && !isShuttleReturning && !state.islandExpanded && !hasUrgentIslandActivity
     );
-    const brandIcon = transport.iconUrl
-      ? el("img", { src: transport.iconUrl, alt: "", width: visualIsland ? "15" : "14", height: visualIsland ? "15" : "14" })
-      : svgIcon("spark", visualIsland ? 14 : 13);
-
-    const statusDotEl = el("span", { class: "gb-dot", "data-s": dotState });
+    const dotAbsorbing = Boolean(state.dotAbsorbUntil && performance.now() < state.dotAbsorbUntil);
+    const statusDotEl = el("span", {
+      class: "gb-dot",
+      "data-s": dotState,
+      "data-absorb": dotAbsorbing ? "true" : null,
+    });
     const statusTextEl =
       svcState === "offline"
         ? el("span", { style: "color:var(--warn);font-weight:450;", text: "离线" })
@@ -6818,12 +8638,22 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
 
     const midExtras = [];
     if (mcpSignal.active && mcpSignal.label) {
-      midExtras.push(
-        el("span", { class: "gb-bar-live", "data-risk": mcpSignal.risk, title: mcpSignal.label }, [
-          el("span", { class: "gb-bar-live-dot", "aria-hidden": "true" }),
-          el("span", { text: mcpSignal.label }),
-        ])
+      const livePill = el(
+        "span",
+        {
+          class: "gb-bar-live",
+          "data-action": "open-records-live",
+          "data-risk": mcpSignal.risk,
+          "data-fading": mcpSignal.fading ? "true" : null,
+          title: mcpSignal.fading
+            ? `已完成：${mcpSignal.label}（点击查看最近记录）`
+            : `调用中：${mcpSignal.label}（点击查看最近记录）`,
+        },
+        [el("span", { class: "gb-bar-live-text", text: mcpSignal.label })]
       );
+      if (mcpSignal.fading && Number.isFinite(mcpSignal.fadeElapsedMs)) {
+        livePill.style.animationDelay = `-${(mcpSignal.fadeElapsedMs / 1000).toFixed(3)}s`;
+      }
       if (mcpSignal.stopCallId && typeof transport.stopCall === "function") {
         const stopping = state.stoppingCallIds.has(mcpSignal.stopCallId);
         const stopBtn = el(
@@ -6833,16 +8663,19 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
             class: "gb-stop-pill",
             disabled: stopping,
             "data-call-id": mcpSignal.stopCallId,
-            title: "直接在本机停止当前正在执行的命令",
-            "aria-label": "停止当前本机命令",
+            title: stopping ? "正在停止本机命令…" : "停止当前正在执行的本机命令",
+            "aria-label": stopping ? "停止中" : "停止当前本机命令",
           },
-          [
-            el("span", { class: "gb-stop-sq", "aria-hidden": "true" }),
-            el("span", { text: stopping ? "停止中…" : "停止" }),
-          ]
+          stopping
+            ? [el("span", { text: "…" })]
+            : [el("span", { class: "gb-stop-sq", "aria-hidden": "true" })]
         );
         stopBtn.addEventListener("click", () => submitStopCall(mcpSignal.stopCallId));
-        midExtras.push(stopBtn);
+        midExtras.push(
+          el("span", { class: "gb-bar-live-group", "data-risk": mcpSignal.risk }, [livePill, stopBtn])
+        );
+      } else {
+        midExtras.push(livePill);
       }
     }
 
@@ -6905,67 +8738,184 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     if (svcState === "ready" && !needsPair) {
       const isActivated = isConnectorActiveNow();
       const targetConnName = effectiveConnectorName();
+      const compactActivated = isActivated && !state.activatingConnector;
+      const morphElapsed = state.activateMorph
+        ? Math.max(0, performance.now() - state.activateMorph.startedAt)
+        : Infinity;
+      const isMorphing = Boolean(compactActivated && state.activateMorph && morphElapsed < state.activateMorph.durationMs);
+      let activateContent;
+      if (isMorphing) {
+        const delayStr = `-${(morphElapsed / 1000).toFixed(3)}s`;
+        const plugWrap = el("span", { class: "gb-act-plug", "aria-hidden": "true" }, [svgIcon("plug", 13)]);
+        plugWrap.style.animationDelay = delayStr;
+        const dotEl = el("span", { class: "gb-act-dot", "aria-hidden": "true" });
+        dotEl.style.animationDelay = delayStr;
+        const checkSvg = svgIcon("check", 13);
+        const checkPath = checkSvg.querySelector?.("path");
+        if (checkPath) checkPath.style.animationDelay = delayStr;
+        const checkWrap = el("span", { class: "gb-act-check", "aria-hidden": "true" }, [checkSvg]);
+        checkWrap.style.animationDelay = delayStr;
+        activateContent = [el("span", { class: "gb-act-morph" }, [plugWrap, dotEl, checkWrap])];
+      } else if (compactActivated) {
+        activateContent = [svgIcon("check", 13)];
+      } else {
+        activateContent = [
+          svgIcon(isActivated ? "check" : "plug", 13),
+          el("span", { text: state.activatingConnector ? "激活中…" : "激活" }),
+        ];
+      }
       const activateBtn = el(
         "button",
         {
           type: "button",
-          class: "gb-bar-btn",
+          class: compactActivated ? "gb-bar-btn gb-bar-icon-btn" : "gb-bar-btn",
           "data-action": "activate-connector",
           "data-tone": isActivated ? "ok" : "cobalt",
           "data-activated": String(isActivated),
+          "data-morphing": isMorphing ? "true" : null,
           disabled: state.activatingConnector,
           title: isActivated
             ? `「${targetConnName}」已激活（点击取消激活并移除输入框工具芯片）`
-            : `把「${targetConnName}」挂载到当前 Gemini 输入框`,
+            : dash?.capabilities?.sessionTickets
+              ? "激活并填入会话凭证，由你发送；启用后其他会话也需携带凭证。"
+              : `把「${targetConnName}」挂载到当前 Gemini 输入框`,
           "aria-label": isActivated ? `取消激活：${targetConnName}` : `激活工具：${targetConnName}`,
         },
-        [
-          svgIcon(isActivated ? "check" : "plug", 13),
-          el("span", { text: state.activatingConnector ? "激活中…" : isActivated ? "已激活" : "激活工具" }),
-        ]
+        activateContent
       );
-      activateBtn.addEventListener("click", () => {
+      if (isMorphing) {
+        activateBtn.style.animationDelay = `-${(morphElapsed / 1000).toFixed(3)}s`;
+      }
+      activateBtn.addEventListener("click", (event) => {
+        if (transport.mode === "extension" && dash?.capabilities?.sessionTickets && !event.isTrusted) return;
         if (isConnectorActiveNow()) triggerDeactivateConnector();
         else triggerActivateConnector();
       });
       right.append(activateBtn);
+      if (dash?.capabilities?.sessionTickets && transport.chatTicket) {
+        const fill = el(
+          "button",
+          {
+            type: "button",
+            class: "gb-bar-btn gb-bar-icon-btn",
+            "data-action": "fill-chat-ticket",
+            "aria-label": "填入凭证",
+            title: "填入凭证：将本会话凭证追加到草稿，由你发送；启用后每次调用均需携带。",
+          },
+          [svgIcon("key", 13)]
+        );
+        fill.addEventListener("click", event => {
+          if (transport.mode === "extension" && !event.isTrusted) return;
+          fillCurrentChatTicket(location.pathname, state.selectedConnectionId)
+            .catch(err => showToast(err.message, "error"));
+        });
+        right.append(fill);
+      }
 
-      const recordsBtn = el(
-        "button",
-        {
-          type: "button",
-          class: "gb-bar-btn",
-          "data-active": String(state.drawerTab === "records"),
-        },
-        [svgIcon("clock", 13), el("span", { text: "记录" })]
-      );
-      recordsBtn.addEventListener("click", () => openOrToggleDrawer("records"));
-      right.append(recordsBtn);
+      if (typeof transport.enqueueNote === "function") {
+        const curBarPath = location.pathname || "/";
+        const queuedNotes = (Array.isArray(dash?.ownerNotes) ? dash.ownerNotes : []).filter((n) => {
+          if (n.status !== "queued") return false;
+          if (n.scope === "session" && n.sessionPath && !isHomeUrlPath(curBarPath)) {
+            return n.sessionPath === curBarPath;
+          }
+          return true;
+        });
+        const hasQueuedSteer = queuedNotes.some((n) => n.mode === "steer");
+        const shownNoteCount = syncNoteCountDisplay(queuedNotes.length, hasQueuedSteer);
+        const countTicking = Boolean(
+          shownNoteCount > 0 && state.noteCountTickAt && performance.now() - state.noteCountTickAt < 300
+        );
+        const noteTone =
+          hasQueuedSteer || (shownNoteCount > 0 && state.noteCountTone === "warn")
+            ? "warn"
+            : shownNoteCount > 0
+              ? "cobalt"
+              : null;
+        const notesBtn = el(
+          "button",
+          {
+            type: "button",
+            class: "gb-bar-btn gb-bar-icon-btn",
+            "data-action": "open-notes",
+            "data-active": String(state.drawerTab === "notes"),
+            "data-tone": noteTone,
+            "aria-label": shownNoteCount > 0 ? `插话（${shownNoteCount} 条排队中）` : "中途插话",
+            title:
+              shownNoteCount > 0
+                ? `中途插话：当前有 ${shownNoteCount} 条排队等待送达`
+                : "中途插话：向正在执行的 Gemini 发送补充或转向指令",
+          },
+          shownNoteCount > 0
+            ? [
+                svgIcon("message", 13),
+                el("span", {
+                  class: "gb-bar-count",
+                  "data-tick": countTicking ? "true" : null,
+                  text: String(shownNoteCount),
+                }),
+              ]
+            : [svgIcon("message", 13)]
+        );
+        notesBtn.addEventListener("click", () => openOrToggleDrawer("notes"));
+        right.append(notesBtn);
+      }
 
-      // 唯一的权限与项目设置入口：按已保存生效策略展示真实模式与例外
+      // 唯一的权限与项目设置入口：用语义图标 + 色彩表达权限状态，文字仅保留项目名（仅会话覆盖时附短标）
       let settingsLabel = "设置";
+      let settingsIcon = "sliders";
       let settingsTone = null;
       let settingsTitle = "打开权限设置";
       if (state.selectedProjectId && dash) {
         const proj = dash.projects.find((p) => p.id === state.selectedProjectId);
         const summary = describePolicySummary(state.policyBaseline || state.policyDraft, proj, dash.plugins ?? []);
-        settingsLabel = `${state.selectedProjectId} · ${summary.barLabel}`;
-        if (summary.mode === "auto" || summary.elevated) settingsTone = "auto";
-        if (summary.detail) settingsTitle = `${state.selectedProjectId} · ${summary.detail}`;
+        const curSess = currentChatSession(dash);
+        const sessBadge = curSess?.mode && curSess.mode !== "inherit" ? SESSION_MODE_BADGE[curSess.mode] : "";
+        settingsLabel = sessBadge ? `${state.selectedProjectId} · ${sessBadge}` : state.selectedProjectId;
+        if (curSess?.mode === "disabled") {
+          settingsTone = "warn";
+          settingsIcon = "shield";
+        } else if (curSess?.mode && curSess.mode !== "inherit") {
+          settingsTone = "cobalt";
+          settingsIcon = "shield";
+        } else if (summary.mode === "auto") {
+          settingsTone = "auto";
+          settingsIcon = "bolt";
+        } else if (summary.elevated) {
+          settingsTone = "auto";
+          settingsIcon = "sliders";
+        } else if (summary.mode === "approve") {
+          settingsIcon = "shield";
+        }
+        const modeDesc = summary.detail || summary.barLabel;
+        settingsTitle = modeDesc ? `${state.selectedProjectId} · ${modeDesc}` : state.selectedProjectId;
+        if (sessBadge) settingsTitle = `当前会话：${sessBadge} · ${settingsTitle}`;
       } else if (dash && dash.projects.length === 0 && canAddWorkspace(dash)) {
         settingsLabel = "＋ 添加工作区";
         settingsTitle = "打开设置添加第一个工作区";
+      }
+      const hasUpdateDot = hasPendingUpdateBanner();
+      if (hasUpdateDot) {
+        const latestLabel = state.updateInfo?.latestTag || `v${state.updateInfo?.latestVersion}`;
+        settingsTitle = `${settingsTitle} · 发现新版本 ${latestLabel}`;
       }
       const settingsBtn = el(
         "button",
         {
           type: "button",
           class: "gb-bar-btn",
+          "data-action": "open-settings",
           "data-active": String(state.drawerTab === "settings"),
           "data-tone": settingsTone,
+          "data-has-update": hasUpdateDot ? "true" : null,
           title: settingsTitle,
+          "aria-label": settingsTitle,
         },
-        [svgIcon("sliders", 13), el("span", { class: "gb-bar-btn-text-cap", text: settingsLabel })]
+        [
+          svgIcon(settingsIcon, 13),
+          el("span", { class: "gb-bar-btn-text-cap", text: settingsLabel }),
+          hasUpdateDot ? el("span", { class: "gb-update-dot", "aria-hidden": "true" }) : null,
+        ]
       );
       settingsBtn.addEventListener("click", () => openOrToggleDrawer("settings"));
       right.append(settingsBtn);
@@ -6980,7 +8930,6 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
             ? "Gemini Bridge（未连接，悬停或点击展开）"
             : "Gemini Bridge（悬停或点击展开）";
       const brandPill = el("span", { class: "gb-brand-pill", title: brandTitle }, [
-        brandIcon,
         el("span", { text: "Gemini Bridge" }),
       ]);
       const extraChildren = [statusDotEl, statusTextEl, ...midExtras];
@@ -7025,15 +8974,41 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         }
       });
     } else {
-      const left = el("div", { class: "gb-bar-left" }, [
-        el("span", { class: "gb-brand-pill", title: "Gemini Bridge 本机服务状态" }, [
-          brandIcon,
-          el("span", { text: "Gemini Bridge" }),
-          statusDotEl,
-          statusTextEl,
-        ]),
-        ...midExtras,
-      ]);
+      const canOpenRecordsFromBar = svcState === "ready" && !needsPair;
+      const idleHint =
+        canOpenRecordsFromBar && midExtras.length === 0
+          ? el("span", { class: "gb-bar-records-hint", "aria-hidden": "true", text: "最近记录" })
+          : null;
+      const left = el(
+        "div",
+        {
+          class: "gb-bar-left",
+          "data-records-trigger": canOpenRecordsFromBar ? "true" : null,
+          "data-active": canOpenRecordsFromBar ? String(state.drawerTab === "records") : null,
+          role: canOpenRecordsFromBar ? "button" : null,
+          tabindex: canOpenRecordsFromBar ? "0" : null,
+          title: canOpenRecordsFromBar ? "点击查看最近记录" : null,
+          "aria-label": canOpenRecordsFromBar ? "查看最近记录" : null,
+        },
+        [
+          el("span", { class: "gb-brand-pill" }, [statusDotEl, statusTextEl]),
+          ...midExtras,
+          idleHint,
+        ]
+      );
+      if (canOpenRecordsFromBar) {
+        left.addEventListener("click", (ev) => {
+          if (ev.target?.closest?.("button")) return;
+          openOrToggleDrawer("records");
+        });
+        left.addEventListener("keydown", (ev) => {
+          if (ev.target !== left) return;
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            openOrToggleDrawer("records");
+          }
+        });
+      }
       const barChildren =
         right.children.length > 0
           ? [left, el("span", { class: "gb-island-sep", "aria-hidden": "true" }), right]
@@ -7132,7 +9107,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       shellChildren
     );
 
-    bottomRoot.replaceChildren(shell);
+    bottomRoot.replaceChildren(shell, particleLayer);
     if (!skipSync && islandMode && !shuttleState.active) {
       syncAnchors(false);
     }
@@ -7147,15 +9122,16 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   function scanWebConsent() {
     const cards = scanGeminiConsentCards(document, topHost).filter((c) => !bottomHost.contains(c.cardEl));
 
-    // 仅处理属于当前已配置 Bridge 连接的网页确认卡；其他云端应用（如日历、邮件）保留原生网页确认，绝不自动放行或隐藏
+    // 仅处理属于当前已配置 Bridge 连接的网页确认卡，以及严格指向本机 Bridge origin 的中转命令卡；其他云端应用与陌生命令保留原生确认
     const allowedConsentSources = [effectiveConnectorName()];
+    const bridgeOrigin = state.dashboard?.service?.origin || "";
     const now = Date.now();
     const COOLDOWN_MS = 500;
     const remaining = [];
     const prevSig = state.detectedConsentCards.map((c) => c.fingerprint).join("|");
     const prevCount = state.detectedConsentCards.length;
     for (const card of cards) {
-      if (!isBridgeConsentCard(card, allowedConsentSources)) continue;
+      if (!isBridgeConsentCard(card, allowedConsentSources, { bridgeOrigin })) continue;
       const hostEl = card.hideEl || card.cardEl;
       if (state.handledCardEls.has(card.cardEl) || (hostEl && state.handledCardEls.has(hostEl))) continue;
       const lastHandledAt = state.handledFingerprints.get(card.fingerprint) ?? 0;
@@ -7288,6 +9264,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     }
     const projects = state.dashboard?.projects ?? [];
     const hasWorkspace = projects.length > 0;
+    const blockParentDirs = new Map();
     const codes = document.querySelectorAll("code");
     for (const codeEl of codes) {
       if (!codeEl || !codeEl.parentElement) continue;
@@ -7306,14 +9283,22 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
             'pre, a, button, textarea, input, [contenteditable="true"], [contenteditable=""], [data-gb-hijacked], remy-confirmation-card, remy-confirmation-card-v2, [data-preview-consent-card]'
           )
         );
+      const blockEl = insideExcluded
+        ? null
+        : codeEl.closest?.("li, p, td, th, blockquote, h1, h2, h3, h4, h5, h6") || codeEl.parentElement;
+      const parentDir = blockEl ? blockParentDirs.get(blockEl) || "" : "";
       const rawText = codeEl.textContent || "";
       const resolvedPath = insideExcluded
         ? null
-        : extractRevealableLocalPath(rawText, { projects, hasWorkspace });
+        : extractRevealableLocalPath(rawText, { projects, hasWorkspace, parentDir });
 
       if (!resolvedPath) {
         if (hasBtn) existingNext.remove();
         continue;
+      }
+      if (blockEl) {
+        const nextDir = extractRevealParentDir(resolvedPath);
+        if (nextDir) blockParentDirs.set(blockEl, nextDir);
       }
       if (hasBtn) {
         if (existingNext.getAttribute("data-gb-path") !== resolvedPath) {
@@ -7387,7 +9372,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
                 lt.status === "denied" || lt.status === "failed" || isHighRiskItem(lt)
                   ? "high"
                   : "normal";
-              triggerRecentMcpGlow(lt.action, callRisk, 5600);
+              triggerRecentMcpGlow(lt.action, callRisk, 5600, lt.summary || "");
             }
           }
         }
@@ -7414,7 +9399,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
                 newestFresh.status === "denied" || newestFresh.status === "failed" || isHighRiskItem(newestFresh)
                   ? "high"
                   : "normal";
-              triggerRecentMcpGlow(newestFresh.action, callRisk, 5600);
+              triggerRecentMcpGlow(newestFresh.action, callRisk, 5600, newestFresh.summary || "");
             }
           }
         }
@@ -7454,12 +9439,21 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           ? `${state.dashboard.lastToolCall.id}:${state.dashboard.lastToolCall.status}`
           : null,
         apps: state.approvals.map((a) => `${a.id}:${a.status}`),
+        notes: (state.dashboard?.ownerNotes ?? []).map((n) => [n.id, n.status, n.from]),
         acts: state.activities.slice(0, 8).map((a) => `${a.id}:${a.status}`),
       });
       if (!silent || nextSig !== lastSilentSig) {
         lastSilentSig = nextSig;
         if (silent && state.workspaceAddForm) {
           renderBottom();
+        } else if (
+          silent &&
+          isTypingInNoteInput() &&
+          activeApprovals().length === 0 &&
+          state.detectedConsentCards.length === 0
+        ) {
+          renderBottom();
+          renderTop();
         } else {
           renderAll();
         }
@@ -7470,6 +9464,11 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
 
   const onKeyDown = (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      const path = event.composedPath?.() ?? [event.target];
+      const inOverlay = path.some((n) => n === topHost || n === bottomHost);
+      if (!inOverlay) {
+        commitPendingDraftActivation();
+      }
       // 发送首条消息启动会话时，跟随输入框下滑动画贴身过渡
       scheduleTrack(620, true);
     }
@@ -7523,6 +9522,13 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       bottomHost.contains(target)
     ) {
       return;
+    }
+    const clickedBtn = target?.closest?.("button");
+    if (clickedBtn && state.connectorDraftActive) {
+      const btnHint = `${clickedBtn.getAttribute?.("aria-label") || ""} ${clickedBtn.textContent || ""}`.toLowerCase();
+      if (btnHint.includes("send") || btnHint.includes("发送") || clickedBtn.className?.includes?.("send")) {
+        commitPendingDraftActivation();
+      }
     }
     // 提前刷新停泊坐标接力（防止点击 <a> 发起新对话触发跨文档重载时丢掉起飞位置）
     onPageHide();
@@ -7642,6 +9648,63 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   scheduleTrack(600);
   refreshAll(true, false);
   scanWebConsent();
+  if (typeof transport.checkUpdate === "function" || transport.mode === "extension") {
+    const initialDelay = typeof transport.checkUpdate === "function" && transport.mode !== "extension" ? 0 : 2400;
+    updateCheckTimer = setTimeout(() => {
+      if (!destroyed) checkForRepoUpdate({ force: false, quiet: true });
+    }, initialDelay);
+  }
+
+  function destroyOverlay() {
+    if (destroyed) return;
+    destroyed = true;
+    document.removeEventListener?.("gemini-bridge:overlay-replace", onOverlayReplace);
+    unsubSkipStorage?.();
+    unsubConnectorStorage?.();
+    bottomRoot.removeEventListener("mouseenter", onIslandMouseEnter);
+    bottomRoot.removeEventListener("mouseleave", onIslandMouseLeave);
+    document.removeEventListener("keydown", onKeyDown);
+    window.removeEventListener("resize", onResize);
+    window.removeEventListener("popstate", onPopState);
+    window.removeEventListener("pageshow", onPageShow);
+    window.removeEventListener("pagehide", onPageHide);
+    window.removeEventListener("beforeunload", onPageHide);
+    document.removeEventListener("transitionend", onTransitionEnd, true);
+    document.removeEventListener("click", onPageClick, true);
+    observer.disconnect();
+    pillResizeObserver?.disconnect();
+    topResizeObserver?.disconnect();
+    if (trackRaf) cancelAnimationFrame(trackRaf);
+    cancelShuttle();
+    restorePaddedContainer();
+    restoreChatClearance();
+    for (const elNode of document.querySelectorAll("[data-gb-hijacked]")) {
+      elNode.removeAttribute("data-gb-hijacked");
+    }
+    clearRevealablePathButtons();
+    document.documentElement?.removeAttribute?.("data-gb-activating-mention");
+    hijackStyle?.remove();
+    clearInterval(pollTimer);
+    clearInterval(routeWatchTimer);
+    clearTimeout(liveTimer);
+    clearTimeout(recentCallTimer);
+    clearTimeout(recentCallFadeTimer);
+    clearTimeout(glowFadeTimer);
+    clearTimeout(activateMorphTimer);
+    clearTimeout(noteDecrementTimer);
+    clearTimeout(dotAbsorbTimer);
+    clearTimeout(updateCheckTimer);
+    clearTimeout(islandHoverTimer);
+    clearInterval(countdownTimer);
+    topHost.remove();
+    bottomHost.remove();
+  }
+
+  const onOverlayReplace = (ev) => {
+    if (ev?.detail?.instanceId === overlayInstanceId) return;
+    destroyOverlay();
+  };
+  document.addEventListener?.("gemini-bridge:overlay-replace", onOverlayReplace);
 
   return {
     refresh: (reset = false) => refreshAll(reset, false),
@@ -7656,42 +9719,6 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     rescanPaths: () => scanRevealablePaths(),
     activateConnector: (overrideName = "") => triggerActivateConnector(overrideName),
     deactivateConnector: () => triggerDeactivateConnector(),
-    destroy: () => {
-      destroyed = true;
-      unsubSkipStorage?.();
-      unsubConnectorStorage?.();
-      bottomRoot.removeEventListener("mouseenter", onIslandMouseEnter);
-      bottomRoot.removeEventListener("mouseleave", onIslandMouseLeave);
-      document.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("resize", onResize);
-      window.removeEventListener("popstate", onPopState);
-      window.removeEventListener("pageshow", onPageShow);
-      window.removeEventListener("pagehide", onPageHide);
-      window.removeEventListener("beforeunload", onPageHide);
-      document.removeEventListener("transitionend", onTransitionEnd, true);
-      document.removeEventListener("click", onPageClick, true);
-      observer.disconnect();
-      pillResizeObserver?.disconnect();
-      topResizeObserver?.disconnect();
-      if (trackRaf) cancelAnimationFrame(trackRaf);
-      cancelShuttle();
-      restorePaddedContainer();
-      restoreChatClearance();
-      for (const elNode of document.querySelectorAll("[data-gb-hijacked]")) {
-        elNode.removeAttribute("data-gb-hijacked");
-      }
-      clearRevealablePathButtons();
-      document.documentElement?.removeAttribute?.("data-gb-activating-mention");
-      hijackStyle?.remove();
-      clearInterval(pollTimer);
-      clearInterval(routeWatchTimer);
-      clearTimeout(liveTimer);
-      clearTimeout(recentCallTimer);
-      clearTimeout(glowFadeTimer);
-      clearTimeout(islandHoverTimer);
-      clearInterval(countdownTimer);
-      topHost.remove();
-      bottomHost.remove();
-    },
+    destroy: destroyOverlay,
   };
 }

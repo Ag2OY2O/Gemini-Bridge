@@ -54,6 +54,8 @@ function normalizeDashboard(raw) {
     pendingCount: Number.isFinite(raw?.pendingCount) ? raw.pendingCount : 0,
     activeCalls: Array.isArray(raw?.activeCalls) ? raw.activeCalls : [],
     lastToolCall: raw?.lastToolCall ?? null,
+    ownerNotes: Array.isArray(raw?.ownerNotes) ? raw.ownerNotes : [],
+    chatSessions: Array.isArray(raw?.chatSessions) ? raw.chatSessions : [],
     mode: raw?.mode ?? (IS_LIVE ? "local" : "preview"),
   };
 }
@@ -92,6 +94,21 @@ export async function decideApproval(id, decision) {
 export async function stopCall(id) {
   if (!IS_LIVE) return { ok: true };
   return realApi.stopCall(id);
+}
+
+export async function enqueueNote(text, mode = "note", cid = "*") {
+  if (!IS_LIVE) return (await ensureMock()).enqueueNote(text, mode, cid);
+  return realApi.enqueueNote(text, mode, cid);
+}
+
+export async function cancelNote(id) {
+  if (!IS_LIVE) return (await ensureMock()).cancelNote(id);
+  return realApi.cancelNote(id);
+}
+
+export async function setSessionMode(cid, path, mode) {
+  if (!IS_LIVE) return (await ensureMock()).setSessionMode(cid, path, mode);
+  return realApi.setSessionMode(cid, path, mode);
 }
 
 export async function listActivity(cursor = null) {

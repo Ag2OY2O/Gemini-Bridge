@@ -58,6 +58,8 @@ def dashboard(directory, store, instance, service):
             )
     except (OSError, KeyError, TypeError, ValueError, AttributeError):
         projects, registry = [], "unavailable"
+    if store:
+        capabilities["ownerNoteScopes"] = True
     summary = store.dashboard(instance) if store else {
         "connections": [], "policies": [], "pendingCount": 0, "activeCalls": [], "lastToolCall": None,
     }
@@ -73,6 +75,8 @@ def dashboard(directory, store, instance, service):
         "mode": "local",
         "plugins": plugins,
         "capabilities": capabilities,
+        "ownerNotes": store.list_notes(10) if store else [],
+        "chatSessions": store.list_chat_sessions(instance) if store else [],
         **summary,
     }
 
@@ -89,6 +93,10 @@ def dispatch(request, directory=None):
         "approvals.decide": {"id", "decision"},
         "activity.list": {"cursor"},
         "calls.stop": {"id"},
+        "notes.enqueue": {"text"},
+        "notes.cancel": {"id"},
+        "session.ticket": {"cid", "path"},
+        "session.mode": {"cid", "path", "mode"},
     }
     op = request.get("op")
     if not isinstance(op, str) or op not in fields:
@@ -97,6 +105,10 @@ def dispatch(request, directory=None):
         fields[op].add("projectId")
     if op == "projects.add":
         fields[op] |= set(request) & {"name", "makeDefault"}
+    if op == "notes.enqueue":
+        fields[op] |= set(request) & {"mode", "cid", "from", "scope", "sessionPath"}
+    if op == "session.ticket":
+        fields[op] |= set(request) & {"draftToken", "lookupOnly"}
     if op == "approvals.list" and "cursor" in request:
         fields[op] = {"cursor"}
     if request.keys() != fields[op] | {"v", "op"}:
@@ -105,11 +117,31 @@ def dispatch(request, directory=None):
         directory = directory if directory is not None else state_dir()
         instance, service = health(directory)
         path = directory / "control.sqlite3"
-        store = Store(path) if instance and path.is_file() else None
+        store = Store(path, note_instance=instance) if instance and path.is_file() else None
         if op == "dashboard.get":
             data = dashboard(directory, store, instance, service)
         elif not store:
             return error("unavailable", "本机权限服务未就绪。")
+        elif op == "session.ticket":
+            if not store.catalog(instance).get("capabilities", {}).get("sessionTickets"):
+                return error("unavailable", "请先更新正在运行的本机助手。")
+            lookup = request.get("lookupOnly", False)
+            if type(lookup) is not bool:
+                return error("invalid_request", "无效的查询参数。")
+            data = store.chat_ticket(instance, request["cid"], request["path"], request.get("draftToken"),
+                                     lookup_only=lookup)
+        elif op == "session.mode":
+            if not store.catalog(instance).get("capabilities", {}).get("sessionModes"):
+                return error("unavailable", "请先更新正在运行的本机助手。")
+            data = store.set_chat_mode(instance, request["cid"], request["path"], request["mode"])
+        elif op == "notes.enqueue":
+            data = {"note": store.enqueue_note(request["text"], cid=request.get("cid", "*"),
+                                               mode=request.get("mode", "note"), sender=request.get("from", "owner"),
+                                               session_path=request.get("sessionPath"), scope=request.get("scope"))}
+        elif op == "notes.cancel":
+            if not isinstance(request["id"], str):
+                return error("invalid_request", "Expected a note ID.")
+            data = {"note": store.cancel_note(request["id"])}
         elif op == "path.reveal":
             catalog = store.catalog(instance)
             if not catalog.get("revealSupported"):

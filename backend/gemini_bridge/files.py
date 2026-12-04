@@ -162,7 +162,9 @@ def image_format(data: bytes) -> str:
     raise ValueError("Expected a PNG, JPEG, WebP or GIF image.")
 
 
-def image_result(path: Path, max_bytes: int) -> list:
+def image_result(
+    path: Path, max_bytes: int, *, upload_issuer=None, create_download_ticket=None,
+) -> list:
     if not stat.S_ISREG(path.stat().st_mode):
         raise ValueError("Only regular images may be read.")
     fd = open_read(path)
@@ -176,10 +178,17 @@ def image_result(path: Path, max_bytes: int) -> list:
     if len(data) > max_bytes:
         raise ValueError("Image exceeds the byte limit.")
     fmt = image_format(data)
-    return [
-        json.dumps({"path": str(path), "format": fmt, "mime_type": f"image/{fmt}", "bytes": len(data)}),
-        Image(data=data, format=fmt),
-    ]
+    meta = {"path": str(path), "format": fmt, "mime_type": f"image/{fmt}", "bytes": len(data)}
+    if upload_issuer and create_download_ticket:
+        ttl_seconds = 600
+        ticket = create_download_ticket(str(path), ttl_seconds)
+        url = f"{upload_issuer}/download/{ticket}"
+        meta.update(
+            download_url=url,
+            expires_in_seconds=ttl_seconds,
+            example_curl=f"curl -fsSL -o {shlex.quote(path.name)} {shlex.quote(url)}",
+        )
+    return [json.dumps(meta), Image(data=data, format=fmt)]
 
 
 def add_file_tools(
@@ -276,7 +285,10 @@ def add_file_tools(
         max_bytes: Annotated[int, Field(ge=1, le=MAX_IMAGE_BYTES)] = MAX_IMAGE_BYTES,
     ) -> list:
         """View a local project PNG, JPEG, WebP or GIF directly as an image (查看本机项目中的图片文件). Limits each call to 5 MiB."""
-        return await asyncio.to_thread(image_result, get_path(path), max_bytes)
+        return await asyncio.to_thread(
+            image_result, get_path(path), max_bytes,
+            upload_issuer=upload_issuer, create_download_ticket=create_download_ticket,
+        )
 
     @mcp.tool(annotations=mutating)
     def write_file(

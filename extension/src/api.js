@@ -144,6 +144,24 @@ export const addWorkspace = (path, name = "", makeDefault = false) =>
 
 export const stopCall = (id) => request("calls.stop", { id });
 
+export const enqueueNote = (text, mode = "note", cid = "*", options = {}) =>
+  request("notes.enqueue", {
+    text,
+    mode,
+    cid,
+    ...(options?.sessionPath ? { sessionPath: options.sessionPath } : {}),
+    ...(options?.scope ? { scope: options.scope } : {}),
+    ...(options?.from ? { from: options.from } : {}),
+  });
+
+export const cancelNote = (id) => request("notes.cancel", { id });
+
+export const chatTicket = (cid, path, draftToken, lookupOnly = false) =>
+  request("session.ticket", { cid, path, lookupOnly, ...(draftToken ? { draftToken } : {}) });
+
+export const setSessionMode = (cid, path, mode) =>
+  request("session.mode", { cid, path, mode });
+
 // 以下为独立桌面伴侣专属桥接调用（浏览器扩展环境不使用）
 export async function getDesktopInfo() {
   const api = await waitForDesktopApi();

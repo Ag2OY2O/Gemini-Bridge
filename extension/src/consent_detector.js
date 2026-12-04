@@ -67,7 +67,11 @@ const FORBIDDEN_HIDE_TAGS = new Set([
 ]);
 
 const DIRECT_CARD_SELECTOR =
-  "remy-confirmation-card-v2, remy-confirmation-card, [data-preview-consent-card]";
+  "remy-confirmation-card-v2, remy-confirmation-card, section.gem-banner-container, .gem-banner-container, gem-banner, [data-preview-consent-card]";
+const GEM_BANNER_TITLE_SELECTOR = '[data-test-id="gem-banner-title-slot"]';
+const GEM_BANNER_DESC_SELECTOR = '[data-test-id="gem-banner-description-slot"]';
+const DETAIL_TOGGLE_WORDS_RE =
+  /^(展开文字|收起文字|展开|收起|expand|collapse|show\s+more|show\s+less|expand\s+text|collapse\s+text)$/i;
 
 function normalizeLabel(text) {
   return String(text ?? "")
@@ -118,6 +122,26 @@ function findSafeHideContainer(cardEl, root, ignoreRoot) {
     );
     if (directBtns.length >= 2 && directBtns.length <= 8 && !hasOuterGuardButton(directBtns)) {
       return direct;
+    }
+  }
+
+  // 1.5) Gemini 新版 gem-banner 槽位结构（标题槽与描述/按钮槽为兄弟节点，命令正文可能超 420 字）
+  const descSlot = cardEl.closest(GEM_BANNER_DESC_SELECTOR);
+  const bannerHost = descSlot?.parentElement;
+  if (
+    bannerHost &&
+    bannerHost !== root &&
+    bannerHost !== document.body &&
+    bannerHost !== document.documentElement &&
+    !FORBIDDEN_HIDE_TAGS.has(bannerHost.tagName) &&
+    (!ignoreRoot || !ignoreRoot.contains(bannerHost)) &&
+    bannerHost.querySelector(GEM_BANNER_TITLE_SELECTOR)
+  ) {
+    const bannerBtns = [...bannerHost.querySelectorAll('button, [role="button"]')].filter(
+      (b) => (!ignoreRoot || !ignoreRoot.contains(b)) && isVisibleButton(b)
+    );
+    if (bannerBtns.length >= 2 && bannerBtns.length <= 8 && !hasOuterGuardButton(bannerBtns)) {
+      return bannerHost;
     }
   }
 
@@ -263,6 +287,10 @@ export function scanGeminiConsentCards(root = document, ignoreRoot = null) {
     for (const b of effectiveButtons) {
       if (actionBtnSet.has(b)) continue;
       const t = buttonText(b).replace(/\s+/g, " ").trim();
+      if (DETAIL_TOGGLE_WORDS_RE.test(t)) {
+        if (!detailToggleEl) detailToggleEl = b;
+        continue;
+      }
       if (t.length >= 4) {
         title = t;
         detailToggleEl = b;
@@ -271,10 +299,16 @@ export function scanGeminiConsentCards(root = document, ignoreRoot = null) {
     }
 
     // 提取附带命令/参数（如果用户已展开详情）或清理套话后的正文
+    let commandText = "";
     let detailText = "";
-    const codeNode = hideEl.querySelector("pre, code");
-    if (codeNode) {
-      detailText = (codeNode.innerText || codeNode.textContent || "").replace(/\s+/g, " ").trim().slice(0, 220);
+    const codeNodes = [...hideEl.querySelectorAll("pre, code")];
+    if (codeNodes.length > 0) {
+      commandText = codeNodes
+        .map((n) => (n.innerText || n.textContent || "").replace(/\s+/g, " ").trim())
+        .filter(Boolean)
+        .join("\n")
+        .slice(0, 2400);
+      detailText = commandText.slice(0, 220);
     }
 
     let cleanBody = rawText;
@@ -293,6 +327,9 @@ export function scanGeminiConsentCards(root = document, ignoreRoot = null) {
       detailText = cleanBody.slice(0, 180);
     }
 
+    const isGemBanner = Boolean(
+      hideEl.querySelector(GEM_BANNER_TITLE_SELECTOR) && hideEl.querySelector(GEM_BANNER_DESC_SELECTOR)
+    );
     const summary = rawText.slice(0, 140);
     const risky = RISKY_TEXT_RE.test(rawText) || RISKY_TEXT_RE.test(title);
     const fingerprint = `${location.pathname}|${match.labels.slice().sort().join(",")}|${rawText.slice(0, 180)}`;
@@ -301,8 +338,10 @@ export function scanGeminiConsentCards(root = document, ignoreRoot = null) {
       fingerprint,
       choices: match.choices,
       source,
+      isGemBanner,
       title,
       detailText,
+      commandText,
       detailToggleEl,
       summary,
       risky,

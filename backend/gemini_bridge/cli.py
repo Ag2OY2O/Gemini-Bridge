@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 from . import __version__
+from .reply_cli import add_reply_arguments, submit_reply
 from .settings import port_number, read_json, state_dir, state_lock, validate_origin, write_json
 
 EMPTY = {"default": None, "projects": {}}
@@ -379,6 +380,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="gemini-bridge")
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
+    reply = commands.add_parser("reply", help="Send a local agent report to the dispatching chat")
+    add_reply_arguments(reply)
+    reply.add_argument("--state-dir", type=Path, help="State directory of the dispatching Bridge")
     commands.add_parser("init", help="Initialize local state")
     add = commands.add_parser("add", help="Register a trusted project directory")
     add.add_argument("path", type=Path)
@@ -430,7 +434,18 @@ def main(argv=None):
     directory = state_dir()
     os.umask(0o077)
     try:
-        if args.command == "projects":
+        if args.command == "reply":
+            from .control_store import Store
+            from .native_host import health
+
+            directory = args.state_dir or directory
+            instance, _ = health(directory)
+            path = directory / "control.sqlite3"
+            if not instance or not path.is_file():
+                raise ValueError("Cannot reach the local Bridge mailbox in this state directory.")
+            receipt = submit_reply(Store(path, note_instance=instance), args)
+            print(json.dumps(receipt, ensure_ascii=False))
+        elif args.command == "projects":
             print(json.dumps(config(directory), indent=2, ensure_ascii=False))
         elif args.command == "approve":
             approve(directory, args.code)

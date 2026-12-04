@@ -529,10 +529,8 @@ export function renderApprovalsPanel(container, state, handlers) {
         ? "可以切到「全部」查看已拒绝、已过期或已执行的历史审批。"
         : "当策略设为「每次询问」且 Gemini 发起对应操作时，审批卡片会出现在这里。";
     container.append(renderEmpty(title, hint));
-    return;
-  }
-
-  for (const item of visibleItems) {
+  } else {
+    for (const item of visibleItems) {
     const meta = APPROVAL_STATUS_META[item.status] ?? { label: item.status, tone: "neutral" };
     const busy = state.decidingIds.has(item.id);
     const activeOrbit = item.status === "pending" || item.status === "running";
@@ -726,7 +724,182 @@ export function renderApprovalsPanel(container, state, handlers) {
 
     bodyTarget.append(foot);
     container.append(card);
+    }
   }
+
+  if (handlers?.onEnqueueNote) {
+    container.append(renderOwnerNotesSection(state, handlers));
+  }
+}
+
+const OWNER_NOTE_STATUS_META = {
+  queued: { label: "排队中", tone: "ask" },
+  delivered: { label: "已送达", tone: "allow" },
+  cancelled: { label: "已撤回", tone: "neutral" },
+  expired: { label: "已过期", tone: "neutral" },
+};
+
+export function renderOwnerNotesSection(state, handlers) {
+  const notes = Array.isArray(state.dashboard?.ownerNotes) ? state.dashboard.ownerNotes : [];
+  const queuedCount = notes.filter((n) => n.status === "queued").length;
+  const mode = state.noteMode === "steer" ? "steer" : "note";
+  const connections = Array.isArray(state.dashboard?.connections) ? state.dashboard.connections : [];
+  const selectedCid = state.noteCid || "*";
+  const draft = state.noteDraft ?? "";
+  const submitting = Boolean(state.noteSubmitting);
+
+  const section = el("section", { class: "notes-card", "aria-label": "中途插话" });
+
+  const head = el("div", { class: "notes-head" }, [
+    el("div", { class: "notes-title-wrap" }, [
+      el("h3", { class: "notes-title", text: "中途插话" }),
+      queuedCount > 0
+        ? el("span", { class: "tag", "data-tone": "ask", text: `排队中 ${queuedCount}` })
+        : null,
+    ]),
+    el("div", { class: "notes-mode-group", role: "group", "aria-label": "插话类型" }, [
+      el("button", {
+        type: "button",
+        class: "notes-mode-btn",
+        "data-mode": "note",
+        "aria-pressed": String(mode === "note"),
+        disabled: submitting,
+        text: "普通补充",
+      }),
+      el("button", {
+        type: "button",
+        class: "notes-mode-btn",
+        "data-mode": "steer",
+        "aria-pressed": String(mode === "steer"),
+        disabled: submitting,
+        text: "转向打断",
+      }),
+    ]),
+  ]);
+  const [noteBtn, steerBtn] = head.querySelectorAll(".notes-mode-btn");
+  noteBtn.addEventListener("click", () => handlers.onNoteModeChange?.("note"));
+  steerBtn.addEventListener("click", () => handlers.onNoteModeChange?.("steer"));
+  section.append(head);
+
+  section.append(
+    el("p", {
+      class: mode === "steer" ? "notes-hint warn" : "notes-hint",
+      text:
+        mode === "steer"
+          ? "会在写入或命令启动前拦下操作，直接返回你的原话让 Gemini 转向。"
+          : "随下一次工具结果送达一次，不中断当前执行；排队超 30 分钟自动过期。",
+    })
+  );
+
+  if (connections.length > 1) {
+    const cidSel = el("select", {
+      class: "select-input notes-cid-select",
+      "aria-label": "目标连接",
+      disabled: submitting,
+    });
+    cidSel.append(el("option", { value: "*", text: "全部连接" }));
+    for (const c of connections) {
+      cidSel.append(el("option", { value: c.id, text: c.label || c.id }));
+    }
+    cidSel.value = connections.some((c) => c.id === selectedCid) ? selectedCid : "*";
+    cidSel.addEventListener("change", () => handlers.onNoteCidChange?.(cidSel.value));
+    section.append(cidSel);
+  }
+
+  const sendBtn = el("button", {
+    type: "button",
+    class: mode === "steer" ? "btn btn-danger notes-send-btn" : "btn btn-primary notes-send-btn",
+    "data-action": "note-send",
+    disabled: submitting || !draft.trim(),
+    text: submitting ? "发送中…" : mode === "steer" ? "发送转向" : "发送补充",
+  });
+
+  const textarea = el("textarea", {
+    class: "notes-textarea",
+    rows: "2",
+    "data-note-input": "1",
+    disabled: submitting,
+    placeholder:
+      mode === "steer"
+        ? "输入转向指令（Enter 发送，Shift+Enter 换行）"
+        : "输入补充说明（Enter 发送，Shift+Enter 换行）",
+    "aria-label": "中途插话内容",
+  });
+  textarea.value = draft;
+  textarea.addEventListener("input", () => {
+    handlers.onNoteDraftChange?.(textarea.value);
+    sendBtn.disabled = submitting || !textarea.value.trim();
+  });
+  textarea.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+      ev.preventDefault();
+      if (!submitting && textarea.value.trim()) handlers.onEnqueueNote?.();
+    }
+  });
+  sendBtn.addEventListener("click", () => handlers.onEnqueueNote?.());
+
+  section.append(el("div", { class: "notes-composer" }, [textarea, sendBtn]));
+
+  if (notes.length > 0) {
+    const list = el("ul", { class: "notes-list", "aria-label": "最近插话记录" });
+    const connMap = new Map(connections.map((c) => [c.id, c.label || c.id]));
+    for (const note of notes.slice(0, 10)) {
+      const stMeta = OWNER_NOTE_STATUS_META[note.status] ?? { label: note.status, tone: "neutral" };
+      const isSteer = note.mode === "steer";
+      const cancelling = Boolean(state.cancellingNoteIds?.has(note.id));
+
+      const rowHead = el("div", { class: "note-item-head" }, [
+        el("div", { class: "note-item-tags" }, [
+          el("span", {
+            class: "tag",
+            "data-tone": isSteer ? "deny" : "neutral",
+            text: isSteer ? "转向" : "补充",
+          }),
+          el("span", { class: "tag", "data-tone": stMeta.tone, text: stMeta.label }),
+        ]),
+        el("span", { class: "note-item-time", text: formatTime(note.createdAt) }),
+      ]);
+
+      const li = el(
+        "li",
+        {
+          class: "note-item",
+          "data-note-id": note.id,
+          "data-status": note.status,
+          "data-mode": note.mode,
+        },
+        [rowHead, el("p", { class: "note-item-text", text: note.text })]
+      );
+
+      const metaParts = [];
+      if (note.deliveredTool) metaParts.push(`送达：${formatAction(note.deliveredTool)}`);
+      if (note.cid && note.cid !== "*") metaParts.push(`连接：${connMap.get(note.cid) || note.cid}`);
+
+      if (metaParts.length > 0 || note.status === "queued") {
+        const foot = el("div", { class: "note-item-foot" }, [
+          el("span", { class: "note-item-meta", text: metaParts.join(" · ") }),
+        ]);
+        if (note.status === "queued" && handlers?.onCancelNote) {
+          const cancelBtn = el("button", {
+            type: "button",
+            class: "btn btn-ghost notes-cancel-btn",
+            "data-action": "note-cancel",
+            "data-note-id": note.id,
+            disabled: cancelling,
+            text: cancelling ? "撤回中…" : "撤回",
+          });
+          cancelBtn.addEventListener("click", () => handlers.onCancelNote(note.id));
+          foot.append(cancelBtn);
+        }
+        li.append(foot);
+      }
+
+      list.append(li);
+    }
+    section.append(list);
+  }
+
+  return section;
 }
 
 // ============================================================

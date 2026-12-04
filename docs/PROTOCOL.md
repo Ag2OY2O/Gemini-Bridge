@@ -32,7 +32,7 @@
 {
   "service": {
     "state": "ready",
-    "version": "0.1.2",
+    "version": "0.1.3",
     "port": 47645,
     "origin": "https://example.trycloudflare.com"
   },
@@ -190,6 +190,36 @@
 - 常见错误码：格式非法/受保护路径返回 `invalid_path`；目标不存在返回 `not_found`；超出允许工作区范围返回 `outside_workspace`；宿主离线或桌面环境无法唤起文件管理器返回 `unavailable`。
 
 ---
+
+### 2.9 会话凭证与手动发送
+
+宿主声明 `capabilities.sessionTickets` 后，扩展在用户点「激活」或「填入凭证」时调用本机 `session.ticket(cid, path, draftToken?)`。同一连接与聊天路径重复领取会返回同一 UUID。新聊天暂用独立的 `draft:<uuid>`，有正式路径后可用首次用户消息中的原票认领。扩展将票追加到草稿，由用户检查并发送。
+
+首次登记后，该连接的每次 MCP 工具调用都须在参数中提供 `session_token`。缺少或无效时调用立即结束，用户补发后由模型重新调用。凭证绑定到已认证连接，尚未登记会话的独立客户端可沿用原调用格式。
+
+宿主声明 `capabilities.sessionModes` 后，`dashboard.get` 会返回当前连接已登记的 `chatSessions`（`[{ cid, path, mode, revision }]`，不含 `session_token`），本机界面可通过 `session.mode`（`{ "v": 1, "op": "session.mode", "cid", "path", "mode" }`）为指定会话设置收紧模式：
+- `inherit`（默认）：完全沿用 `(cid, project)` 项目权限；
+- `readonly`：仅放行只读操作（`read`），写/删/推送/命令/电源/非只读插件直接拒绝；
+- `ask`：将项目策略中的非只读 `allow` 降级为 `ask`，保持项目明确 `deny` 不提权；
+- `disabled`：暂停本会话全部本机工具（仅保留审批查询/取消）。
+修改会话模式会递增会话 `revision`，并自动失效该会话名下待审批请求，不影响同一连接的其他并发会话。
+
+### 2.10 中途插话与智能体汇报
+
+支持会话留言的本机助手声明 `capabilities.ownerNoteScopes: true`。向当前聊天插话时，扩展通过 Native Messaging 发送已选连接和当前聊天路径。示例：
+
+```json
+{"v":1,"op":"notes.enqueue","cid":"连接 ID","sessionPath":"/app/chat-a","text":"先检查测试结果","mode":"note"}
+```
+
+- `sessionPath` 与 `cid` 一起解析为已激活的聊天。省略 `scope` 时，有路径即为 `session`。不存在的绑定返回 `not_found`。草稿转正式聊天后，工作台返回新的路径。
+- 用户选择「全部会话」时，传 `scope: "global"` 并省略路径。指定 `cid` 会广播给该连接，省略或填 `"*"` 会广播给此服务的所有连接。每个聊天在有效期内下一次正常调用时各领取一次；尚未启用会话凭证的连接按连接领取一次。撤回广播会停止后续投递。
+- 同时省略路径和范围的留言归为 `unassigned`，仅在工作台展示。旧库中无法确定目标的待发留言也按此处理。旧前端升级前发送的无目标留言会留在工作台。队列投递有效期为 30 分钟。
+- `notes.enqueue` 还接受 `mode`（`note` / `steer`）和 `from`（默认 `owner`）。入队响应 `data.note` 及总览 `data.ownerNotes[]` 返回 `from`、`cid`、`scope` 和 `sessionPath`。全局及未分配记录的路径为 `null`。前端用连接和路径匹配聊天，识别未分配记录可看 `scope`。工具结果 `_owner_messages[]` 含 `id`、`text`、`mode`、`from`、`scope`、`createdAt`。
+
+绑定聊天实际启动 `run_command` 时，子进程收到环境变量 `GEMINI_BRIDGE_REPLY_ID`。本机 Agent 可以执行 `gemini-bridge reply <回邮号> "汇报内容"`，同一进程环境下可以省略回邮号。在自定义状态目录中使用派单提示给出的 `--state-dir`。有效回邮号绑定到实例、连接和原聊天，24 小时内可回报一次，重复提交返回原回执。回邮固定使用 `note`。无号、无效或过期的回报留在工作台，可用 `--from codex` 署名。
+
+首个 CLI 适配器支持由字面参数组成的 `codex queue --thread … --message …`，也支持 `--resume`。审批卡显示预期的回邮方式，用户批准后 Bridge 在消息参数内追加回报指令，署名固定为 `codex`。复杂 Shell 命令沿用原文，仅传环境变量；将工作另行派给独立进程的调用方须自行传递回邮号。新适配器在 `agent_cli_adapters.py` 声明命令、消息参数、目标参数和支持的开关，并测试未识别语法的原文降级。
 
 ## 3. 后端核心看图能力与可选插件扩展点
 

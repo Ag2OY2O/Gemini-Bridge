@@ -43,11 +43,19 @@ SERVER_INSTRUCTIONS = (
     "Use `search_files`, `list_directory`, `read_lines`, `read_project_files`, and `read_file` to read local code; "
     "prefer `apply_patch` for targeted edits or `write_file` to create/replace files; "
     "use `git_read` / `git_exec` for local Git repositories; and use `run_command` / `run_task` for local commands. "
-    "If a call returns `status=\"pending\"`, ask the user to confirm in the local Gemini Bridge approval card, "
-    "then check `approval_status` with the returned request ID. "
+    "If a call returns `status=\"pending\"`, ask the user to confirm in the local Gemini Bridge approval card. "
+    "After the user confirms, check `approval_status` with the returned request ID. "
     "When referencing, editing, or creating local files or directories in your reply, include their full local path "
     "in inline backticks (例如 `/path/to/file` 或 `D:\\path\\to\\file`) rather than `file://` links so the user can "
-    "reveal them in their file manager with one click."
+    "reveal them in their file manager with one click.\n\n"
+    "仅在执行用户当前任务需要时调用本机工具。不要为了等待用户插话、维持会话或监视状态而建立长时间等待，"
+    "也不要周期性轮询工具。任务完成后停止调用；用户提出新需求时再继续工作。"
+    "用户插话先保存在本机，等下一次正常调用工具时随结果返回。\n\n"
+    "工具返回的顶级 `_owner_messages` 或末尾单独的同名消息块按 `from` 区分来源："
+    "`owner` 是用户的补充或转向指令，请按最新指令调整后续动作；`codex` 等智能体署名表示协作汇报。"
+    "若同时包含 `interrupted_by_owner: true`，本次调用已被用户叫停，请先响应新指令。"
+    "用户在本聊天提供会话凭证后，每次工具调用均须携带 session_token，包括审批查询。"
+    "若提示缺少凭证，请用户点「填入凭证」并发送后再重试。"
 )
 
 
@@ -138,6 +146,8 @@ def build_app(state, port, origin, *, power=False, plugins=None, nonce, auth_mod
     extensions = PluginContext(mcp, projects, state, auth)
     register_commands(extensions)
     extensions.capabilities["command"] = True
+    extensions.capabilities["sessionTickets"] = True
+    extensions.capabilities["sessionModes"] = True
     extensions.load(plugins)
     permissions = Permissions(mcp, projects, auth, state / "control.sqlite3", extensions)
     if power:

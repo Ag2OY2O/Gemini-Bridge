@@ -41,6 +41,7 @@
 
   const SKIP_KEY = "gemini_bridge_skip_web_consent";
   const CONNECTOR_NAME_KEY = "gemini_bridge_connector_name";
+  const DISMISSED_UPDATE_KEY = "gemini_bridge_dismissed_update_v1";
 
   function storageGetRaw(key, fallback) {
     const area = ext?.storage?.local;
@@ -94,6 +95,7 @@
   const transport = {
     mode: "extension",
     extensionId: ext.runtime.id || "",
+    extensionVersion: ext.runtime.getManifest?.()?.version || "",
     browserKind: globalThis.location?.protocol === "https:" && !globalThis.browser ? "chromium" : "firefox",
     iconUrl: ext.runtime.getURL("icons/icon.svg"),
     defaultConnectorName: "Gemini Bridge",
@@ -111,6 +113,22 @@
     decideApproval: (id, decision) => sendOp("approvals.decide", { id, decision }),
     listActivity: (cursor = null) => sendOp("activity.list", { cursor }),
     stopCall: (id) => sendOp("calls.stop", { id }),
+    enqueueNote: (text, mode = "note", cid = "*", options = {}) =>
+      sendOp("notes.enqueue", {
+        text,
+        mode,
+        cid,
+        ...(options?.sessionPath ? { sessionPath: options.sessionPath } : {}),
+        ...(options?.scope ? { scope: options.scope } : {}),
+        ...(options?.from ? { from: options.from } : {}),
+      }),
+    cancelNote: (id) => sendOp("notes.cancel", { id }),
+    chatTicket: (cid, path, draftToken, lookupOnly = false) =>
+      sendOp("session.ticket", { cid, path, lookupOnly, ...(draftToken ? {draftToken} : {}) }),
+    setSessionMode: (cid, path, mode) => sendOp("session.mode", { cid, path, mode }),
+    checkUpdate: (force = false) => sendOp("update.check", { force: Boolean(force) }),
+    getDismissedUpdateVersion: () => storageGetRaw(DISMISSED_UPDATE_KEY, "").then((v) => String(v ?? "").trim()),
+    setDismissedUpdateVersion: (value) => storageSetRaw(DISMISSED_UPDATE_KEY, String(value ?? "").trim()),
     openSidebar: () => sendOp("sidebar.open").catch(() => ({ opened: false })),
     getSkipWebConsent: () => storageGetRaw(SKIP_KEY, false).then(Boolean),
     setSkipWebConsent: (value) => storageSetRaw(SKIP_KEY, Boolean(value)),

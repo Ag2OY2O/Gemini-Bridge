@@ -1,37 +1,34 @@
 """Local owner control plane. SQLite write transactions arbitrate every approval decision."""
 
 import json
+import re
 import sqlite3
 import time
 import uuid
 from contextlib import closing, contextmanager
-from datetime import datetime, timezone
 
 from .command_policy import command_approval, command_prefix, valid_prefixes
+from .note_routing import NoteRouting, Problem, stamp
 
 MODES = {"allow", "ask", "deny"}
+SESSION_MODES = {"inherit", "readonly", "ask", "disabled"}
 KEYS = {"read", "write", "delete", "push", "power"}
 TTL = 600
 
 
-class Problem(ValueError):
-    def __init__(self, code, message):
-        super().__init__(message)
-        self.code = code
-
-
-def stamp(value):
-    return datetime.fromtimestamp(value, timezone.utc).isoformat(timespec="milliseconds")
-
-
-class Store:
-    def __init__(self, path):
+class Store(NoteRouting):
+    def __init__(self, path, *, note_instance=""):
+        self.note_instance = note_instance
         self.path = path
         with self.tx() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS connections(id TEXT PRIMARY KEY,label TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS catalogs(instance TEXT PRIMARY KEY,data TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS current_links(instance TEXT,cid TEXT,PRIMARY KEY(instance,cid));
+                CREATE TABLE IF NOT EXISTS chat_sessions(
+                    cid TEXT NOT NULL, chat_path TEXT NOT NULL, token TEXT NOT NULL UNIQUE,
+                    mode TEXT NOT NULL DEFAULT 'inherit', revision INTEGER NOT NULL DEFAULT 1,
+                    PRIMARY KEY(cid,chat_path));
                 CREATE TABLE IF NOT EXISTS policies(cid TEXT,project TEXT,revision INTEGER,data TEXT,
                     PRIMARY KEY(cid,project));
                 CREATE TABLE IF NOT EXISTS approvals(
@@ -39,22 +36,38 @@ class Store:
                     targets TEXT, impact TEXT, diff TEXT, args TEXT, snapshot TEXT, revision INTEGER,
                     created REAL, expires REAL, status TEXT, result TEXT);
                 CREATE INDEX IF NOT EXISTS approvals_state ON approvals(instance,status);
+                CREATE TABLE IF NOT EXISTS owner_notes(
+                    id TEXT PRIMARY KEY, cid TEXT NOT NULL, text TEXT NOT NULL, mode TEXT NOT NULL,
+                    status TEXT NOT NULL, created_at REAL NOT NULL, delivered_at REAL, delivered_tool TEXT,
+                    sender TEXT NOT NULL DEFAULT 'owner');
+                CREATE INDEX IF NOT EXISTS owner_notes_queue ON owner_notes(status,created_at);
                 CREATE TABLE IF NOT EXISTS activity(
                     seq INTEGER PRIMARY KEY AUTOINCREMENT, aid TEXT, cid TEXT, project TEXT,
                     action TEXT, status TEXT, created REAL, summary TEXT, log TEXT);
                 CREATE TABLE IF NOT EXISTS active_tool_calls(
                     instance TEXT NOT NULL, id TEXT NOT NULL, project TEXT NOT NULL,
-                    action TEXT NOT NULL, started REAL NOT NULL, PRIMARY KEY(instance,id));
+                    action TEXT NOT NULL, started REAL NOT NULL, summary TEXT, PRIMARY KEY(instance,id));
                 CREATE TABLE IF NOT EXISTS local_job_controls(
                     instance TEXT, id TEXT, approval_id TEXT, cid TEXT, requested INTEGER DEFAULT 0,
                     finished REAL, outcome TEXT, PRIMARY KEY(instance,id));
                 CREATE TABLE IF NOT EXISTS last_tool_calls(
                     instance TEXT PRIMARY KEY, id TEXT NOT NULL, project TEXT NOT NULL,
-                    action TEXT NOT NULL, status TEXT NOT NULL, finished REAL NOT NULL);
+                    action TEXT NOT NULL, status TEXT NOT NULL, finished REAL NOT NULL, summary TEXT);
                 CREATE TABLE IF NOT EXISTS handles(
                     id TEXT, kind TEXT, cid TEXT, project TEXT, permission TEXT, target TEXT,
                     PRIMARY KEY(id,kind));
             """)
+        with self.tx() as db:
+            self.migrate_notes(db)
+            cols = {row["name"] for row in db.execute("PRAGMA table_info(chat_sessions)").fetchall()}
+            if "mode" not in cols:
+                db.execute("ALTER TABLE chat_sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'inherit'")
+            if "revision" not in cols:
+                db.execute("ALTER TABLE chat_sessions ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
+            for tbl in ("active_tool_calls", "last_tool_calls"):
+                tcols = {row["name"] for row in db.execute(f"PRAGMA table_info({tbl})").fetchall()}
+                if "summary" not in tcols:
+                    db.execute(f"ALTER TABLE {tbl} ADD COLUMN summary TEXT")
 
     @contextmanager
     def tx(self):
@@ -66,6 +79,106 @@ class Store:
                 yield db
         finally:
             db.close()
+
+    def chat_ticket(self, instance, cid, path, draft_token=None, *, lookup_only=False):
+        """Local control plane only. The first registration opts this connection into ticket checks."""
+        permanent = isinstance(path, str) and re.fullmatch(r"/(?:u/\d+/)?app/[\w-]{1,160}", path)
+        if not permanent and not (isinstance(path, str) and re.fullmatch(r"draft:[0-9a-f-]{36}", path)):
+            raise Problem("invalid_request", "无效的聊天路径。")
+        if not isinstance(cid, str) or (draft_token is not None and not isinstance(draft_token, str)):
+            raise Problem("invalid_request", "无效的连接或草稿凭证。")
+        with self.tx() as db:
+            if not db.execute("SELECT 1 FROM current_links WHERE instance=? AND cid=?", (instance, cid)).fetchone():
+                raise Problem("not_found", "连接已失效，请重新选择连接。")
+            row = db.execute(
+                "SELECT token, mode, revision FROM chat_sessions WHERE cid=? AND chat_path=?", (cid, path)
+            ).fetchone()
+            if row:
+                if draft_token and row["token"] != draft_token:
+                    raise Problem("conflict", "当前草稿与本聊天的凭证不一致，请检查后再填入。")
+                return {"sessionToken": row["token"], "mode": row["mode"], "revision": row["revision"]}
+            if lookup_only:
+                return {"sessionToken": None}
+            if draft_token:
+                if not permanent:
+                    drow = db.execute(
+                        "SELECT mode, revision FROM chat_sessions WHERE cid=? AND token=? AND chat_path LIKE 'draft:%'",
+                        (cid, draft_token),
+                    ).fetchone()
+                    if drow:
+                        return {"sessionToken": draft_token, "mode": drow["mode"], "revision": drow["revision"]}
+                    raise Problem("conflict", "草稿凭证不属于此连接的新聊天。")
+                updated = db.execute(
+                    "UPDATE chat_sessions SET chat_path=? WHERE cid=? AND token=? AND chat_path LIKE 'draft:%' "
+                    "RETURNING mode, revision",
+                    (path, cid, draft_token),
+                ).fetchone()
+                if not updated:
+                    raise Problem("conflict", "凭证与当前聊天不匹配。")
+                return {"sessionToken": draft_token, "mode": updated["mode"], "revision": updated["revision"]}
+            token = str(uuid.uuid4())
+            db.execute(
+                "INSERT INTO chat_sessions(cid,chat_path,token,mode,revision) VALUES (?,?,?,'inherit',1)",
+                (cid, path, token),
+            )
+            return {"sessionToken": token, "mode": "inherit", "revision": 1}
+
+    @staticmethod
+    def get_chat_session(db, cid, token):
+        if not isinstance(token, str):
+            return None
+        row = db.execute(
+            "SELECT chat_path, token, mode, revision FROM chat_sessions WHERE cid=? AND token=?", (cid, token)
+        ).fetchone()
+        if not row:
+            return None
+        return {"path": row["chat_path"], "token": row["token"], "mode": row["mode"], "revision": row["revision"]}
+
+    def check_chat_ticket(self, cid, token):
+        with self.tx() as db:
+            if token is None and not db.execute("SELECT 1 FROM chat_sessions WHERE cid=? LIMIT 1", (cid,)).fetchone():
+                return None
+            if session := self.get_chat_session(db, cid, token):
+                return session
+        raise PermissionError("会话凭证缺少或无效，本次工具未执行。请在当前聊天点「填入凭证」，亲自发送后再重试。")
+
+    def set_chat_mode(self, instance, cid, path, mode):
+        if not isinstance(cid, str) or not isinstance(path, str) or mode not in SESSION_MODES:
+            raise Problem("invalid_request", "无效的会话权限参数。")
+        with self.tx() as db:
+            if not db.execute("SELECT 1 FROM current_links WHERE instance=? AND cid=?", (instance, cid)).fetchone():
+                raise Problem("not_found", "连接已失效，请重新选择连接。")
+            row = db.execute(
+                "UPDATE chat_sessions SET mode=?, revision=revision+1 WHERE cid=? AND chat_path=? "
+                "RETURNING token, mode, revision",
+                (mode, cid, path),
+            ).fetchone()
+            if not row:
+                raise Problem("not_found", "当前会话尚未登记凭证，请先点「填入凭证」。")
+            token = row["token"]
+            for apr in db.execute(
+                "SELECT * FROM approvals WHERE cid=? AND status IN ('pending','approved')", (cid,)
+            ).fetchall():
+                try:
+                    snap = json.loads(apr["snapshot"]) if apr["snapshot"] else None
+                except ValueError:
+                    snap = None
+                if isinstance(snap, dict) and isinstance(snap.get("session"), dict) and snap["session"].get("token") == token:
+                    self.finish(db, apr, "stale", "会话权限已更新，请重新发起请求。")
+            return {"cid": cid, "path": path, "mode": row["mode"], "revision": row["revision"]}
+
+    def list_chat_sessions(self, instance):
+        with self.tx() as db:
+            rows = db.execute(
+                "SELECT cid, chat_path, mode, revision FROM chat_sessions "
+                "WHERE cid IN (SELECT cid FROM current_links WHERE instance=?) "
+                "AND chat_path NOT LIKE 'draft:%' ORDER BY rowid DESC LIMIT 50",
+                (instance,),
+            ).fetchall()
+            return [
+                {"cid": r["cid"], "path": r["chat_path"], "mode": r["mode"], "revision": r["revision"]}
+                for r in rows
+            ]
 
     def register_catalog(self, instance, config, links):
         with self.tx() as db:
@@ -262,6 +375,8 @@ class Store:
         if row["action"] == "run_command" and row["args"]:
             args = json.loads(row["args"])
             item.update(command_approval(args["command"], item["targets"][0]))
+            if row["reply_notice"]:
+                item["impact"] += " · " + row["reply_notice"]
         return item
 
     def decide(self, aid, decision, cid=None, *, instance=None):
@@ -276,7 +391,7 @@ class Store:
             raise Problem("invalid_decision", "Unknown decision.")
         with self.tx() as db:
             self.expire(db)
-            query = "SELECT a.*,c.label FROM approvals a JOIN connections c ON c.id=a.cid WHERE a.id=?"
+            query = "SELECT a.*,json_extract(a.snapshot,'$.replyNotice') AS reply_notice,c.label FROM approvals a JOIN connections c ON c.id=a.cid WHERE a.id=?"
             row = db.execute(query, (aid,)).fetchone()
             if not row or (cid is not None and row["cid"] != cid) or (
                 instance is not None and row["instance"] != instance
@@ -370,11 +485,11 @@ class Store:
         self.stale_approvals(db, cid, project, keep=aid)
 
     @staticmethod
-    def start_tool_call(db, instance, project, action):
+    def start_tool_call(db, instance, project, action, summary=None):
         call_id = uuid.uuid4().hex
         db.execute(
-            "INSERT INTO active_tool_calls VALUES (?,?,?,?,?)",
-            (instance, call_id, project, action, time.time()),
+            "INSERT INTO active_tool_calls(instance,id,project,action,started,summary) VALUES (?,?,?,?,?,?)",
+            (instance, call_id, project, action, time.time(), summary),
         )
         return call_id
 
@@ -418,7 +533,7 @@ class Store:
     def finish_tool_call(self, instance, call_id, status, *, background=False):
         with self.tx() as db:
             row = db.execute(
-                "SELECT project,action FROM active_tool_calls WHERE instance=? AND id=?",
+                "SELECT project,action,summary FROM active_tool_calls WHERE instance=? AND id=?",
                 (instance, call_id),
             ).fetchone()
             if row is not None:
@@ -438,8 +553,8 @@ class Store:
                 db.execute("UPDATE local_job_controls SET outcome=?,finished=? WHERE instance=? AND id=?",
                            (status, time.time(), instance, call_id))
                 db.execute(
-                    "INSERT OR REPLACE INTO last_tool_calls VALUES (?,?,?,?,?,?)",
-                    (instance, call_id, row["project"], row["action"], status, time.time()),
+                    "INSERT OR REPLACE INTO last_tool_calls(instance,id,project,action,status,finished,summary) VALUES (?,?,?,?,?,?,?)",
+                    (instance, call_id, row["project"], row["action"], status, time.time(), row["summary"]),
                 )
 
     def dashboard(self, instance):
@@ -451,6 +566,7 @@ class Store:
                     {
                         "id": row["id"], "action": row["action"], "projectId": row["project"],
                         "startedAt": stamp(row["started"]),
+                        **({"summary": row["summary"]} if row["summary"] else {}),
                         **({"stoppable": True} if row["stoppable"] else {}),
                         **({"approvalId": row["approval_id"]} if row["approval_id"] else {}),
                     }
@@ -463,6 +579,7 @@ class Store:
                 "lastToolCall": {
                     "id": last["id"], "action": last["action"], "projectId": last["project"],
                     "status": last["status"], "createdAt": stamp(last["finished"]),
+                    **({"summary": last["summary"]} if last["summary"] else {}),
                 } if last is not None else None,
                 "connections": [
                     dict(r)
@@ -493,6 +610,7 @@ class Store:
             rows = db.execute(
                 """WITH recent AS (
                 SELECT rowid AS seq,id,cid,project,action,targets,diff,impact,created,expires,status,
+                       json_extract(snapshot,'$.replyNotice') AS reply_notice,
                        CASE WHEN action='run_command' THEN args END AS args FROM approvals
                 ORDER BY (status IN ('pending','approved','running')) DESC,created DESC LIMIT 80)
                 SELECT r.*,c.label FROM recent r JOIN connections c ON c.id=r.cid

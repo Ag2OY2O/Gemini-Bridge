@@ -471,7 +471,78 @@ export class MockWorkbenchBackend {
     await new Promise((r) => setTimeout(r, 110));
     this._checkTransport();
     this._recountPending();
+    if (this.state.dashboard && !Array.isArray(this.state.dashboard.ownerNotes)) {
+      this.state.dashboard.ownerNotes = [];
+    }
+    if (this.state.dashboard && !Array.isArray(this.state.dashboard.chatSessions)) {
+      this.state.dashboard.chatSessions = [];
+    }
     return clone(this.state.dashboard);
+  }
+
+  async setSessionMode(cid, path, mode) {
+    await new Promise((r) => setTimeout(r, 80));
+    this._checkTransport();
+    const dash = this.state.dashboard;
+    if (!dash || dash.service?.state !== "ready") {
+      throw makeErr("unavailable", "本机权限服务未就绪。");
+    }
+    if (!["inherit", "readonly", "ask", "disabled"].includes(mode)) {
+      throw makeErr("invalid_request", "无效的会话权限参数。");
+    }
+    if (!Array.isArray(dash.chatSessions)) dash.chatSessions = [];
+    const existing = dash.chatSessions.find((s) => s.cid === cid && s.path === path);
+    if (!existing) {
+      throw makeErr("not_found", "当前会话尚未登记凭证，请先点「填入凭证」。");
+    }
+    existing.mode = mode;
+    existing.revision = (existing.revision || 1) + 1;
+    return clone(existing);
+  }
+
+  async enqueueNote(text, mode = "note", cid = "*") {
+    await new Promise((r) => setTimeout(r, 90));
+    this._checkTransport();
+    const dash = this.state.dashboard;
+    if (!dash || dash.service?.state !== "ready") {
+      throw makeErr("unavailable", "本机权限服务未就绪。");
+    }
+    const cleanText = String(text ?? "");
+    const cleanCid = String(cid ?? "*").trim();
+    if (!cleanText.trim() || !cleanCid) {
+      throw makeErr("invalid_request", "Expected non-empty note text and connection ID.");
+    }
+    if (mode !== "note" && mode !== "steer") {
+      throw makeErr("invalid_request", "Unknown owner note mode.");
+    }
+    if (!Array.isArray(dash.ownerNotes)) dash.ownerNotes = [];
+    const note = {
+      id: `note_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      cid: cleanCid,
+      text: cleanText,
+      mode,
+      status: "queued",
+      createdAt: new Date().toISOString(),
+      deliveredAt: null,
+      deliveredTool: null,
+    };
+    dash.ownerNotes.unshift(note);
+    dash.ownerNotes = dash.ownerNotes.slice(0, 10);
+    return { note: clone(note) };
+  }
+
+  async cancelNote(id) {
+    await new Promise((r) => setTimeout(r, 90));
+    this._checkTransport();
+    const dash = this.state.dashboard;
+    if (!dash || dash.service?.state !== "ready") {
+      throw makeErr("unavailable", "本机权限服务未就绪。");
+    }
+    if (!Array.isArray(dash.ownerNotes)) dash.ownerNotes = [];
+    const found = dash.ownerNotes.find((n) => n.id === id && n.status === "queued");
+    if (!found) return { note: null };
+    found.status = "cancelled";
+    return { note: clone(found) };
   }
 
   async saveProjectPolicy(projectId, policy, revision) {

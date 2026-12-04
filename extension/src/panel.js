@@ -4,8 +4,10 @@ import {
   IS_DESKTOP,
   IS_LIVE,
   approveLink,
+  cancelNote,
   copyDesktopText,
   decideApproval,
+  enqueueNote,
   getDashboard,
   getDesktopInfo,
   getPreviewScenario,
@@ -71,6 +73,12 @@ const state = {
   policySaveState: "idle",
   policySaveMessage: "",
   policySaveCode: null,
+
+  noteDraft: "",
+  noteMode: "note",
+  noteCid: "*",
+  noteSubmitting: false,
+  cancellingNoteIds: new Set(),
 
   desktopInfo: null,
   alwaysOnTop: false,
@@ -702,6 +710,57 @@ const handlers = {
   onRefreshAll() {
     refreshAll(true);
   },
+
+  onNoteDraftChange(text) {
+    state.noteDraft = text;
+  },
+
+  onNoteModeChange(mode) {
+    state.noteMode = mode === "steer" ? "steer" : "note";
+    renderApprovalsPanel($("panel-approvals"), state, handlers);
+  },
+
+  onNoteCidChange(cid) {
+    state.noteCid = cid || "*";
+  },
+
+  async onEnqueueNote() {
+    const text = (state.noteDraft ?? "").trim();
+    if (!text || state.noteSubmitting) return;
+    state.noteSubmitting = true;
+    renderApprovalsPanel($("panel-approvals"), state, handlers);
+    try {
+      await enqueueNote(text, state.noteMode, state.noteCid || "*");
+      state.noteDraft = "";
+      showToast(state.noteMode === "steer" ? "已发送转向指令，将在下一步操作前送达" : "已加入补充队列，将随下一次工具结果送达");
+      await refreshAll(false, true);
+    } catch (error) {
+      showToast(error?.message || "发送插话失败", "error");
+    } finally {
+      state.noteSubmitting = false;
+      renderAll();
+    }
+  },
+
+  async onCancelNote(noteId) {
+    if (!noteId || state.cancellingNoteIds.has(noteId)) return;
+    state.cancellingNoteIds.add(noteId);
+    renderApprovalsPanel($("panel-approvals"), state, handlers);
+    try {
+      const res = await cancelNote(noteId);
+      if (res?.note) {
+        showToast("已撤回插话");
+      } else {
+        showToast("该条插话已送达或已失效");
+      }
+      await refreshAll(false, true);
+    } catch (error) {
+      showToast(error?.message || "撤回插话失败", "error");
+    } finally {
+      state.cancellingNoteIds.delete(noteId);
+      renderAll();
+    }
+  },
 };
 
 function focusCheckedRadio(key) {
@@ -888,12 +947,29 @@ function renderDesktopBar() {
 }
 
 function renderAll() {
+  const activeEl = document.activeElement;
+  const keepNoteFocus = activeEl?.dataset?.noteInput === "1";
+  const selStart = keepNoteFocus ? activeEl.selectionStart : null;
+  const selEnd = keepNoteFocus ? activeEl.selectionEnd : null;
+
   updateHeaderAndBanners();
   renderDesktopBar();
   renderApprovalsPanel($("panel-approvals"), state, handlers);
   renderPermissionsPanel($("panel-permissions"), state, handlers);
   renderOverviewPanel($("panel-overview"), state, handlers);
   renderActivityPanel($("panel-activity"), state, handlers);
+
+  if (keepNoteFocus) {
+    const nextInput = document.querySelector('[data-note-input="1"]');
+    if (nextInput && !nextInput.disabled) {
+      nextInput.focus();
+      if (selStart !== null && selEnd !== null) {
+        try {
+          nextInput.setSelectionRange(selStart, selEnd);
+        } catch {}
+      }
+    }
+  }
 }
 
 async function refreshAll(resetDraft = false, silent = false) {
