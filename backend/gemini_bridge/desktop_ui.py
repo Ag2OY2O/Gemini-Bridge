@@ -254,6 +254,33 @@ def save_desktop_prefs(directory: Path, prefs: dict) -> dict:
     return cleaned
 
 
+LOG_LIMIT = 256 * 1024
+
+
+def log_startup_failure(directory: Path, exc: BaseException) -> None:
+    """Append why a service start failed to desktop.log.
+
+    The companion runs windowless (pythonw) and its worker failures would
+    otherwise be invisible: the panel shows a one-line error and nothing at all
+    survives for later diagnosis. Keeping the traceback on disk is what makes a
+    Quick Tunnel 429, a busy port, or a missing cloudflared explainable after
+    the fact.
+    """
+    try:
+        import traceback
+
+        path = directory / "desktop.log"
+        if path.is_file() and path.stat().st_size > LOG_LIMIT:
+            path.replace(directory / "desktop.log.1")
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(f"[{stamp}] service start failed: {exc!r}\n")
+            fh.write("".join(traceback.format_exception(type(exc), exc, exc.__traceback__)))
+            fh.write("\n")
+    except Exception:
+        pass
+
+
 class ServiceController:
     """托管后台 MCP 服务（serve/tunnel）与授权模式（oauth/secret-url）的启停控制器。"""
 
@@ -416,6 +443,8 @@ class ServiceController:
                             stop_event=stop_event,
                         )
                 except BaseException as exc:
+                    if not isinstance(exc, KeyboardInterrupt):
+                        log_startup_failure(self.directory, exc)
                     with self._lock:
                         if self._run_seq == seq and not stop_event.is_set() and not isinstance(exc, KeyboardInterrupt):
                             self._error = str(exc)
