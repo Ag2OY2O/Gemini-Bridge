@@ -1752,7 +1752,7 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
 
 @keyframes gb-bar-island-border-return {
   from { border-color: transparent; }
-  to { border-color: rgba(255, 255, 255, 0.13); }
+  to { border-color: var(--island-border, rgba(255, 255, 255, 0.26)); }
 }
 
 @keyframes gb-live-pulse {
@@ -1934,24 +1934,20 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
 
 /* 顶部灵动岛形态（首页停泊）：同节点单结构，紧凑态与展开态通过外框宽 + 内部抽屉区双向对称过渡 */
 .gb-bar[data-island="true"] {
+  --island-border: rgba(255, 255, 255, 0.26);
   justify-content: flex-start;
   background: #090a0e;
-  border-color: rgba(255, 255, 255, 0.13);
+  border-color: var(--island-border);
   padding: 5px 10px 5px 14px;
   gap: 0;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 14px 36px -10px rgba(0, 0, 0, 0.82),
-    0 0 24px -10px rgba(75, 128, 255, 0.28);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.36);
 }
 
 .gb-root[data-theme="light"] .gb-bar[data-island="true"] {
+  --island-border: rgba(15, 23, 42, 0.24);
   background: #ffffff;
-  border-color: rgba(15, 23, 42, 0.13);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    0 12px 30px -10px rgba(15, 23, 42, 0.2),
-    0 0 18px -10px rgba(51, 103, 232, 0.2);
+  border-color: var(--island-border);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.1);
 }
 
 .gb-bar[data-island="true"] .gb-brand-pill {
@@ -1992,11 +1988,11 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
 }
 .gb-bar[data-island="true"][data-island-compact="true"]:hover {
   background: #101219;
-  border-color: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.42);
 }
 .gb-root[data-theme="light"] .gb-bar[data-island="true"][data-island-compact="true"]:hover {
   background: #f8fafd;
-  border-color: rgba(15, 23, 42, 0.2);
+  border-color: rgba(15, 23, 42, 0.38);
 }
 .gb-bar[data-island="true"][data-island-compact="true"] .gb-island-extra {
   opacity: 0;
@@ -3621,6 +3617,17 @@ function makeInputEvent(type, inputType, data) {
   }
 }
 
+function findFirstEditableBlock(editor) {
+  let target = editor;
+  const children = editor?.children;
+  if (children && children.length > 0) {
+    const first = children[0];
+    const tag = first?.tagName?.toLowerCase();
+    if (tag === "p" || tag === "div") target = first;
+  }
+  return target;
+}
+
 function findLastEditableBlock(editor) {
   let target = editor;
   const children = editor?.children;
@@ -3630,6 +3637,33 @@ function findLastEditableBlock(editor) {
     if (tag === "p" || tag === "div") target = last;
   }
   return target;
+}
+
+function moveCaretToStart(editor, doc, offset = 0) {
+  if (!editor) return;
+  editor.focus?.();
+  if (editor.tagName === "TEXTAREA" || editor.tagName === "INPUT") {
+    const len = String(editor.value ?? "").length;
+    const pos = Math.max(0, Math.min(offset, len));
+    try {
+      editor.setSelectionRange?.(pos, pos);
+    } catch {}
+    return;
+  }
+  const sel = globalThis.getSelection?.() || doc.defaultView?.getSelection?.();
+  if (!sel || typeof doc.createRange !== "function") return;
+  const range = doc.createRange();
+  const block = findFirstEditableBlock(editor) || editor;
+  const firstChild = block.firstChild;
+  if (firstChild && firstChild.nodeType === 3) {
+    const len = String(firstChild.nodeValue || "").length;
+    range.setStart(firstChild, Math.max(0, Math.min(offset, len)));
+  } else {
+    range.setStart(block, 0);
+  }
+  range.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(range);
 }
 
 function moveCaretToEnd(editor, doc) {
@@ -3668,7 +3702,7 @@ export function fillChatTicketDraft(editor, token, doc = document) {
   const markers = before.match(TICKET_MARKER) || [];
   if (markers.some(value => value !== marker)) throw new Error("草稿中已有其他会话凭证，请核对。");
   if (markers.length) return;
-  const addition = (before.trim() ? " " : "") + marker;
+  const addition = (before.trim() && !/\s$/.test(before) ? " " : "") + marker;
   moveCaretToEnd(editor, doc);
   if (editor.tagName === "TEXTAREA" || editor.tagName === "INPUT") {
     editor.setRangeText(addition, before.length, before.length, "end");
@@ -3676,6 +3710,188 @@ export function fillChatTicketDraft(editor, token, doc = document) {
   } else if (!doc.execCommand?.("insertText", false, addition)) {
     throw new Error("无法填入当前输入框，请点一下草稿后重试。");
   }
+}
+
+function extractBlockTextWithBreaks(node) {
+  if (!node) return "";
+  if (node.nodeType === 3) {
+    return String(node.nodeValue ?? "").replace(/\u200b/g, "");
+  }
+  const tag = node.tagName?.toLowerCase();
+  if (tag === "br") return "\n";
+  const children = node.childNodes;
+  if (!children || children.length === 0) {
+    return String(node.textContent ?? "").replace(/\u200b/g, "");
+  }
+  let out = "";
+  for (let i = 0; i < children.length; i++) {
+    const ch = children[i];
+    // Quill 空段落形如 <p><br></p>，或段落末尾用于占位的单个尾随 <br> 不应多产生额外换行
+    if (ch.nodeType === 1 && ch.tagName?.toLowerCase() === "br" && i === children.length - 1) {
+      continue;
+    }
+    out += extractBlockTextWithBreaks(ch);
+  }
+  return out;
+}
+
+function extractEditorDraftText(editor) {
+  if (!editor) return "";
+  if (editor.tagName === "TEXTAREA" || editor.tagName === "INPUT") {
+    return String(editor.value ?? "").replace(/\r\n?/g, "\n");
+  }
+  const children = editor.children;
+  if (children && children.length > 0) {
+    const blocks = [];
+    let hasBlockEl = false;
+    const collectBlocks = (parent) => {
+      for (const child of parent.children || []) {
+        const tag = child?.tagName?.toLowerCase();
+        if (tag === "ul" || tag === "ol") {
+          hasBlockEl = true;
+          collectBlocks(child);
+        } else if (
+          tag === "p" ||
+          tag === "div" ||
+          tag === "li" ||
+          tag === "pre" ||
+          tag === "blockquote" ||
+          /^h[1-6]$/.test(tag || "")
+        ) {
+          hasBlockEl = true;
+          blocks.push(extractBlockTextWithBreaks(child));
+        }
+      }
+    };
+    collectBlocks(editor);
+    if (hasBlockEl) {
+      return blocks.join("\n").replace(/\r\n?/g, "\n");
+    }
+  }
+  return String(editor.innerText ?? editor.textContent ?? "")
+    .replace(/\u200b/g, "")
+    .replace(/\r\n?/g, "\n");
+}
+
+function clearEditorContent(editor, doc) {
+  if (!editor) return;
+  editor.focus?.();
+  if (editor.tagName === "TEXTAREA" || editor.tagName === "INPUT") {
+    editor.value = "";
+    try {
+      editor.setSelectionRange?.(0, 0);
+    } catch {}
+    const inp = makeInputEvent("input", "deleteContentBackward", null);
+    if (inp) editor.dispatchEvent(inp);
+    return;
+  }
+
+  const sel = globalThis.getSelection?.() || doc.defaultView?.getSelection?.();
+  if (sel && typeof doc.createRange === "function" && typeof doc.execCommand === "function") {
+    try {
+      const range = doc.createRange();
+      range.selectNodeContents(editor);
+      sel.removeAllRanges();
+      sel.addRange(range);
+      doc.execCommand("delete", false);
+    } catch {}
+  }
+
+  if (getEditorPlainText(editor).replace(/[\u200b-\u200d\ufeff]/g, "").length > 0 && typeof doc.execCommand === "function") {
+    try {
+      doc.execCommand("selectAll", false);
+      doc.execCommand("delete", false);
+    } catch {}
+  }
+
+  if (getEditorPlainText(editor).replace(/[\u200b-\u200d\ufeff]/g, "").length > 0) {
+    while (editor.firstChild) {
+      editor.firstChild.remove?.();
+    }
+    const p = doc.createElement("p");
+    p.append(doc.createElement("br"));
+    editor.append(p);
+    const inp = makeInputEvent("input", "deleteContentBackward", null);
+    if (inp) editor.dispatchEvent(inp);
+  }
+
+  moveCaretToStart(editor, doc, 0);
+}
+
+function restoreEditorDraftText(editor, doc, draftText, { afterChip = false } = {}) {
+  if (!editor || !draftText) return;
+  const normalizedDraft = String(draftText).replace(/\r\n?/g, "\n");
+  editor.focus?.();
+  if (editor.tagName === "TEXTAREA" || editor.tagName === "INPUT") {
+    const cur = String(editor.value ?? "");
+    const needsSpace = afterChip && cur.length > 0 && !/\s$/.test(cur) && !/^\s/.test(normalizedDraft);
+    const addition = (needsSpace ? " " : "") + normalizedDraft;
+    editor.value = afterChip ? cur + addition : normalizedDraft;
+    const end = editor.value.length;
+    try {
+      editor.setSelectionRange?.(end, end);
+    } catch {}
+    const inp = makeInputEvent("input", "insertText", addition);
+    if (inp) editor.dispatchEvent(inp);
+    return;
+  }
+
+  moveCaretToEnd(editor, doc);
+  const cur = getEditorPlainText(editor);
+  const needsSpace = afterChip && cur.length > 0 && !/\s$/.test(cur) && !/^\s/.test(normalizedDraft);
+  const textToInsert = (needsSpace ? " " : "") + normalizedDraft;
+  const lines = textToInsert.split("\n");
+
+  // 逐行写入：Firefox + Quill 下若一次性 execCommand("insertText", "a\nb")，Quill 会吞掉文本节点里的 '\n'；
+  // 改用逐行 insertText + insertParagraph（失败时 DOM 建 <p> 兜底），保证每一段和空行都转成真实 <p> 段落。
+  let anyDomFallback = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (i > 0) {
+      const beforeBlocks = editor.children?.length ?? 0;
+      let broke = false;
+      if (typeof doc.execCommand === "function") {
+        try {
+          broke = Boolean(doc.execCommand("insertParagraph", false));
+        } catch {}
+      }
+      const afterBlocks = editor.children?.length ?? 0;
+      if (!broke || afterBlocks <= beforeBlocks) {
+        const p = doc.createElement("p");
+        if (lines[i].length === 0) {
+          p.append(doc.createElement("br"));
+        }
+        editor.append(p);
+        moveCaretToEnd(editor, doc);
+        anyDomFallback = true;
+      }
+    }
+    const line = lines[i];
+    if (line.length > 0) {
+      let lineInserted = false;
+      if (typeof doc.execCommand === "function") {
+        try {
+          const beforeLen = getEditorPlainText(editor).length;
+          if (doc.execCommand("insertText", false, line)) {
+            lineInserted = getEditorPlainText(editor).length > beforeLen;
+          }
+        } catch {}
+      }
+      if (!lineInserted) {
+        const lastBlock = findLastEditableBlock(editor) || editor;
+        if (lastBlock.firstChild && lastBlock.firstChild.nodeType === 1 && lastBlock.firstChild.tagName?.toLowerCase() === "br") {
+          lastBlock.firstChild.remove?.();
+        }
+        lastBlock.append(doc.createTextNode(line));
+        anyDomFallback = true;
+      }
+    }
+  }
+  if (anyDomFallback) {
+    const inp = makeInputEvent("input", "insertText", textToInsert);
+    if (inp) editor.dispatchEvent(inp);
+  }
+
+  moveCaretToEnd(editor, doc);
 }
 
 function fireAtMentionPoke(editor, doc) {
@@ -3689,49 +3905,64 @@ function fireAtMentionPoke(editor, doc) {
 }
 
 function insertAtTrigger(editor, doc) {
-  moveCaretToEnd(editor, doc);
+  moveCaretToStart(editor, doc, 0);
   const before = getEditorPlainText(editor);
-  const needsLeadSpace = before.trim().length > 0 && !/\s$/.test(before);
-  const insertText = needsLeadSpace ? " @" : "@";
+  const needsTrailSpace = before.trim().length > 0 && !/^\s/.test(before);
+  const insertedText = needsTrailSpace ? "@ " : "@";
 
   if (editor.tagName === "TEXTAREA" || editor.tagName === "INPUT") {
-    editor.value = before + insertText;
-    const end = editor.value.length;
-    editor.setSelectionRange?.(end, end);
+    editor.value = insertedText + before;
+    editor.setSelectionRange?.(1, 1);
     const inp = makeInputEvent("input", "insertText", "@");
     if (inp) editor.dispatchEvent(inp);
-    return { method: "textarea", insertedText: insertText };
+    return { method: "textarea", insertedText };
+  }
+
+  // Gemini 网页端仅识别输入头部的 @ 工具调用：先在头部补分隔空格（若有正文），再把光标移回 0 插入 '@'，确保 '@' 位于第 0 位且光标紧跟其后
+  const execInsert = (text) => {
+    if (typeof doc.execCommand !== "function") return false;
+    try {
+      return Boolean(doc.execCommand("insertText", false, text));
+    } catch {
+      return false;
+    }
+  };
+
+  let method = "none";
+  if (needsTrailSpace) {
+    const preSpace = getEditorPlainText(editor);
+    if (execInsert(" ") && getEditorPlainText(editor) !== preSpace) {
+      moveCaretToStart(editor, doc, 0);
+    }
   }
 
   // 严禁在 execCommand 之前同时派发 beforeinput，否则 Quill 会响应 beforeinput 插入一次、execCommand 再插一次变成 "@@"
-  let method = "none";
-  if (typeof doc.execCommand === "function") {
-    try {
-      if (doc.execCommand("insertText", false, insertText)) {
-        method = "execCommand";
-      }
-    } catch {}
+  const preAt = getEditorPlainText(editor);
+  if (execInsert("@")) {
+    method = "execCommand";
   }
 
   let current = getEditorPlainText(editor);
-  if (current === before) {
+  if (current === preAt) {
     // 第 2 顺位：若 execCommand 未生效，再通过 beforeinput 让富文本框架自行插入
-    const bi = makeInputEvent("beforeinput", "insertText", insertText);
+    moveCaretToStart(editor, doc, 0);
+    const bi = makeInputEvent("beforeinput", "insertText", "@");
     if (bi) editor.dispatchEvent(bi);
     current = getEditorPlainText(editor);
-    if (current !== before) method = "beforeinput";
+    if (current !== preAt) method = "beforeinput";
   }
 
-  if (current === before) {
-    // 第 3 顺位：兜底在末段插入文本节点并派发 input
-    const block = findLastEditableBlock(editor) || editor;
-    const node = doc.createTextNode(insertText);
-    if (block.firstChild && block.firstChild.nodeType === 1 && block.firstChild.tagName?.toLowerCase() === "br") {
+  if (current === preAt) {
+    // 第 3 顺位：兜底在首段头部插入文本节点并派发 input
+    const block = findFirstEditableBlock(editor) || editor;
+    const domText = needsTrailSpace && !/^\s/.test(preAt) ? "@ " : "@";
+    const node = doc.createTextNode(domText);
+    if (block.firstChild) {
       block.insertBefore(node, block.firstChild);
     } else {
       block.append(node);
     }
-    moveCaretToEnd(editor, doc);
+    moveCaretToStart(editor, doc, 1);
     const inp = makeInputEvent("input", "insertText", "@");
     if (inp) editor.dispatchEvent(inp);
     method = "dom";
@@ -3739,39 +3970,39 @@ function insertAtTrigger(editor, doc) {
 
   // 防双重 "@@" 保险：若意外多插了一个 "@"，立即删掉多余那个
   current = getEditorPlainText(editor);
-  if (!before.endsWith("@") && current.endsWith("@@") && typeof doc.execCommand === "function") {
+  if (!before.startsWith("@") && current.startsWith("@@") && typeof doc.execCommand === "function") {
     try {
-      moveCaretToEnd(editor, doc);
+      moveCaretToStart(editor, doc, 2);
       doc.execCommand("delete", false);
     } catch {}
   }
 
-  moveCaretToEnd(editor, doc);
-  return { method, insertedText: insertText };
+  moveCaretToStart(editor, doc, 1);
+  return { method, insertedText };
 }
 
 function revertAtTrigger(editor, doc, insertedText = "@") {
   if (!editor) return;
-  const suffix = insertedText || "@";
+  const prefix = insertedText || "@";
   if (editor.tagName === "TEXTAREA" || editor.tagName === "INPUT") {
     const cur = String(editor.value ?? "");
-    if (cur.endsWith(suffix)) {
-      editor.value = cur.slice(0, -suffix.length);
+    if (cur.startsWith(prefix)) {
+      editor.value = cur.slice(prefix.length);
       editor.dispatchEvent(new Event("input", { bubbles: true }));
-    } else if (cur.endsWith("@")) {
-      editor.value = cur.slice(0, -1);
+    } else if (cur.startsWith("@")) {
+      editor.value = cur.slice(1);
       editor.dispatchEvent(new Event("input", { bubbles: true }));
     }
     return;
   }
 
   const beforeRevert = getEditorPlainText(editor);
-  const removeLen = beforeRevert.endsWith(suffix) ? suffix.length : beforeRevert.endsWith("@") ? 1 : 0;
+  const removeLen = beforeRevert.startsWith(prefix) ? prefix.length : beforeRevert.startsWith("@") ? 1 : 0;
   if (removeLen === 0) return;
 
   if (typeof doc.execCommand === "function") {
     try {
-      moveCaretToEnd(editor, doc);
+      moveCaretToStart(editor, doc, removeLen);
       for (let i = 0; i < removeLen; i++) {
         doc.execCommand("delete", false);
       }
@@ -3781,17 +4012,17 @@ function revertAtTrigger(editor, doc, insertedText = "@") {
     } catch {}
   }
 
-  // DOM 兜底清理末尾刚插入的 '@' 或 ' @'
-  const block = findLastEditableBlock(editor) || editor;
-  const lastNode = block?.lastChild;
-  if (lastNode && lastNode.nodeType === 3) {
-    const val = String(lastNode.nodeValue || "");
+  // DOM 兜底清理头部刚插入的 '@' 或 '@ '
+  const block = findFirstEditableBlock(editor) || editor;
+  const firstNode = block?.firstChild;
+  if (firstNode && firstNode.nodeType === 3) {
+    const val = String(firstNode.nodeValue || "");
     let rest = null;
-    if (val.endsWith(suffix)) rest = val.slice(0, -suffix.length);
-    else if (val.endsWith("@")) rest = val.slice(0, -1);
+    if (val.startsWith(prefix)) rest = val.slice(prefix.length);
+    else if (val.startsWith("@")) rest = val.slice(1);
     if (rest !== null) {
-      if (rest.length > 0) lastNode.nodeValue = rest;
-      else lastNode.remove();
+      if (rest.length > 0) firstNode.nodeValue = rest;
+      else firstNode.remove();
       const inp = makeInputEvent("input", "deleteContentBackward", null);
       if (inp) editor.dispatchEvent(inp);
     }
@@ -3853,21 +4084,112 @@ function findMentionChipNode(editor, name) {
   return best;
 }
 
+function findFirstTicketTextNode(root) {
+  if (!root) return null;
+  const children = root.childNodes || root.children || [];
+  for (const ch of children) {
+    if (ch.nodeType === 3) {
+      const val = String(ch.nodeValue ?? "");
+      TICKET_MARKER.lastIndex = 0;
+      const m = TICKET_MARKER.exec(val);
+      TICKET_MARKER.lastIndex = 0;
+      if (m) return { node: ch, index: m.index, length: m[0].length };
+    } else if (ch.nodeType === 1 || ch.children) {
+      const found = findFirstTicketTextNode(ch);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+function stripTicketMarkersFromText(text) {
+  return String(text ?? "").replace(new RegExp(`[ \\t]*${TICKET_MARKER.source}[ \\t]*`, "g"), (m, _g, offset, full) => {
+    const beforeCh = offset > 0 ? full[offset - 1] : "";
+    const afterCh = offset + m.length < full.length ? full[offset + m.length] : "";
+    return beforeCh && afterCh && !/\s/.test(beforeCh) && !/\s/.test(afterCh) ? " " : "";
+  });
+}
+
+function removeTicketMarkersFromEditor(editor, doc) {
+  let removedAny = false;
+  for (let guard = 0; guard < 6; guard++) {
+    const hit = findFirstTicketTextNode(editor);
+    if (!hit) break;
+    removedAny = true;
+    const { node, index, length } = hit;
+    const val = String(node.nodeValue ?? "");
+    let start = index;
+    let end = index + length;
+    // 顺手收掉凭证紧邻的一侧多余空格（优先收尾随空格，其次收前导空格）
+    if (end < val.length && /[ \t]/.test(val[end])) {
+      end += 1;
+    } else if (start > 0 && /[ \t]/.test(val[start - 1])) {
+      start -= 1;
+    }
+    let deletedByExec = false;
+    const sel = globalThis.getSelection?.() || doc.defaultView?.getSelection?.();
+    if (sel && typeof doc.createRange === "function" && typeof doc.execCommand === "function") {
+      try {
+        const range = doc.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, end);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        deletedByExec = Boolean(doc.execCommand("delete", false));
+      } catch {
+        deletedByExec = false;
+      }
+    }
+    if (
+      !deletedByExec ||
+      (node.isConnected !== false && String(node.nodeValue ?? "").includes("[Gemini Bridge · session_token="))
+    ) {
+      const nextVal = val.slice(0, start) + val.slice(end);
+      if (nextVal.length > 0) node.nodeValue = nextVal;
+      else node.remove?.();
+      const inp = makeInputEvent("input", "deleteContentBackward", null);
+      if (inp) editor.dispatchEvent(inp);
+    }
+  }
+  const stillRaw = getEditorPlainText(editor);
+  TICKET_MARKER.lastIndex = 0;
+  if (TICKET_MARKER.test(stillRaw)) {
+    TICKET_MARKER.lastIndex = 0;
+    const blocks = editor.children && editor.children.length > 0 ? [...editor.children] : [editor];
+    for (const b of blocks) {
+      const txt = String(b.textContent ?? "");
+      TICKET_MARKER.lastIndex = 0;
+      if (!TICKET_MARKER.test(txt)) continue;
+      TICKET_MARKER.lastIndex = 0;
+      b.textContent = stripTicketMarkersFromText(txt);
+      removedAny = true;
+    }
+    const inp = makeInputEvent("input", "deleteContentBackward", null);
+    if (inp) editor.dispatchEvent(inp);
+  }
+  TICKET_MARKER.lastIndex = 0;
+  return removedAny;
+}
+
 export function deactivateGeminiConnector({ doc = document, pillEl = null, targetName = "" } = {}) {
   const editor = findComposerEditor(doc, pillEl);
   const wanted = normalizeConnectorName(targetName);
   if (!editor || !wanted) {
     return { status: "deactivated", removedFromEditor: false, name: wanted };
   }
-  if (!hasConnectorMentionInEditor(editor, wanted)) {
+  const hasMention = hasConnectorMentionInEditor(editor, wanted);
+  TICKET_MARKER.lastIndex = 0;
+  const hasTicket = TICKET_MARKER.test(getEditorPlainText(editor));
+  TICKET_MARKER.lastIndex = 0;
+  if (!hasMention && !hasTicket) {
     return { status: "deactivated", removedFromEditor: false, name: wanted };
   }
 
   if (editor.tagName === "TEXTAREA" || editor.tagName === "INPUT") {
     const escaped = wanted.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const nextVal = String(editor.value ?? "")
-      .replace(new RegExp(`\\s*\\ufeff${escaped}\\ufeff\\s*`, "gi"), " ")
-      .replace(/^\s+|\s+$/g, "");
+    const nextVal = stripTicketMarkersFromText(
+      String(editor.value ?? "").replace(new RegExp(`\\s*\\ufeff${escaped}\\ufeff\\s*`, "gi"), " ")
+    ).replace(/^[ \t]+|[ \t]+$/g, "");
     editor.value = nextVal;
     const inp = makeInputEvent("input", "deleteContentBackward", null);
     if (inp) editor.dispatchEvent(inp);
@@ -3922,17 +4244,31 @@ export function deactivateGeminiConnector({ doc = document, pillEl = null, targe
   const escaped = wanted.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const rawAfter = getEditorPlainText(editor);
   if (rawAfter.toLowerCase().includes(`\ufeff${wanted.toLowerCase()}\ufeff`)) {
-    const block = findLastEditableBlock(editor) || editor;
-    for (const ch of [...(block.childNodes || [])]) {
-      if (ch.nodeType === 3 && String(ch.nodeValue || "").toLowerCase().includes(`\ufeff${wanted.toLowerCase()}\ufeff`)) {
-        const cleaned = String(ch.nodeValue).replace(new RegExp(`\\s*\\ufeff${escaped}\\ufeff\\s*`, "gi"), " ").trim();
-        if (cleaned) ch.nodeValue = cleaned;
-        else ch.remove();
+    const mentionRe = new RegExp(`\\s*\\ufeff${escaped}\\ufeff\\s*`, "gi");
+    const blocks = editor.children && editor.children.length > 0 ? [...editor.children] : [editor];
+    for (const block of blocks) {
+      let cleanedChild = false;
+      for (const ch of [...(block.childNodes || [])]) {
+        if (ch.nodeType === 3 && String(ch.nodeValue || "").toLowerCase().includes(`\ufeff${wanted.toLowerCase()}\ufeff`)) {
+          const cleaned = String(ch.nodeValue).replace(mentionRe, " ").trim();
+          if (cleaned) ch.nodeValue = cleaned;
+          else ch.remove();
+          cleanedChild = true;
+          removed = true;
+        }
+      }
+      if (!cleanedChild && String(block.textContent || "").toLowerCase().includes(`\ufeff${wanted.toLowerCase()}\ufeff`)) {
+        block.textContent = String(block.textContent).replace(mentionRe, " ").trim();
         removed = true;
       }
     }
     const inp = makeInputEvent("input", "deleteContentBackward", null);
     if (inp) editor.dispatchEvent(inp);
+  }
+
+  // 一并移除草稿中注入的会话凭证标记，避免取消激活后残留 [Gemini Bridge · session_token=...]
+  if (removeTicketMarkersFromEditor(editor, doc)) {
+    removed = true;
   }
 
   // 若清空后仅剩空白空格且无其他芯片，顺手删空让 Quill 恢复空态 placeholder
@@ -3954,6 +4290,7 @@ export async function activateGeminiConnector({
   targetName = "",
   timeoutMs = 1500,
   pollMs = 16,
+  beforeRestore = null,
 } = {}) {
   const editor = findComposerEditor(doc, pillEl);
   if (!editor) {
@@ -3965,15 +4302,26 @@ export async function activateGeminiConnector({
     return { status: "already_active", name: wanted };
   }
 
-  // 只有输入框末尾本来就有 '@' 时，才复用当前已打开的 @ 菜单；否则页面上已有的 menuitem/option 必为无关菜单，绝不复用
+  // 只有输入框头部本来就有 '@' 且菜单已打开时，才复用当前已打开的 @ 菜单；否则页面上已有的 menuitem/option 必为无关菜单，绝不复用
   const initialText = getEditorPlainText(editor);
-  const hasTrailingAt = /(?:^|\s)@$/.test(initialText);
-  let menu = hasTrailingAt
+  const hasLeadingAt = /^@(?:\s|$)/.test(initialText);
+  let menu = hasLeadingAt
     ? extractConnectorMenuCandidates(doc)
     : { all: [], apps: [], customApps: [], skills: [] };
   let inserted = { method: "reused", insertedText: "" };
+  let stashedDraft = "";
   const rootEl = doc.documentElement;
   let suppressedOverlay = false;
+
+  const rollbackStashedOrAt = () => {
+    if (stashedDraft) {
+      clearEditorContent(editor, doc);
+      restoreEditorDraftText(editor, doc, stashedDraft, { afterChip: false });
+      stashedDraft = "";
+      return;
+    }
+    if (inserted.insertedText) revertAtTrigger(editor, doc, inserted.insertedText);
+  };
 
   try {
     if (menu.all.length === 0) {
@@ -4000,12 +4348,16 @@ export async function activateGeminiConnector({
       editor.focus?.();
       await new Promise((r) => setTimeout(r, 50));
 
-      // 若输入框草稿里本来就残留了末尾孤立的 '@'（或 '@@'），先清理干净再重新触发，避免拼成 '@ @'
-      const existingText = getEditorPlainText(editor);
-      const trailingAtMatch = existingText.match(/(?:^|\s)(@+)$/);
-      if (trailingAtMatch) {
-        const staleSuffix = trailingAtMatch[1];
-        revertAtTrigger(editor, doc, staleSuffix);
+      // Gemini 网页端在已有正文的首部原地插 '@' 易受 Quill 选区异步影响而无法唤起菜单；
+      // 若输入框已有正文，先暂存多段正文并清空，在空框里稳定挂载头部工具芯片后再回填正文。
+      const rawDraft = extractEditorDraftText(editor);
+      const trimmedDraft = rawDraft.trim();
+      if (trimmedDraft.length > 0 && !/^@+$/.test(trimmedDraft)) {
+        stashedDraft = rawDraft;
+        clearEditorContent(editor, doc);
+        await new Promise((r) => setTimeout(r, 25));
+      } else if (/^@+$/.test(trimmedDraft)) {
+        clearEditorContent(editor, doc);
         await new Promise((r) => setTimeout(r, 25));
       }
 
@@ -4019,8 +4371,8 @@ export async function activateGeminiConnector({
         if (menu.all.length > 0) break;
         if (!poked && Date.now() - startedAt >= 240) {
           poked = true;
-          if (getEditorPlainText(editor).endsWith("@")) {
-            moveCaretToEnd(editor, doc);
+          if (getEditorPlainText(editor).startsWith("@")) {
+            moveCaretToStart(editor, doc, 1);
             fireAtMentionPoke(editor, doc);
           }
         }
@@ -4029,7 +4381,7 @@ export async function activateGeminiConnector({
     }
 
     if (menu.all.length === 0) {
-      if (inserted.insertedText) revertAtTrigger(editor, doc, inserted.insertedText);
+      rollbackStashedOrAt();
       dismissFloatingMenus(doc);
       return { status: "menu_timeout" };
     }
@@ -4051,14 +4403,14 @@ export async function activateGeminiConnector({
         matched = menu.customApps[0];
         autoDetected = true;
       } else if (menu.customApps.length > 1) {
-        if (inserted.insertedText) revertAtTrigger(editor, doc, inserted.insertedText);
+        rollbackStashedOrAt();
         dismissFloatingMenus(doc);
         return {
           status: "needs_choice",
           candidates: menu.customApps.map((it) => it.name),
         };
       } else {
-        if (inserted.insertedText) revertAtTrigger(editor, doc, inserted.insertedText);
+        rollbackStashedOrAt();
         dismissFloatingMenus(doc);
         return {
           status: "not_found",
@@ -4075,8 +4427,37 @@ export async function activateGeminiConnector({
       if (!matched.el.isConnected || extractConnectorMenuCandidates(doc).all.length === 0) break;
       await new Promise((r) => setTimeout(r, 16));
     }
-    await new Promise((r) => setTimeout(r, 20));
-    moveCaretToEnd(editor, doc);
+    await new Promise((r) => setTimeout(r, 25));
+    if (suppressedOverlay && rootEl?.removeAttribute) {
+      rootEl.removeAttribute("data-gb-activating-mention");
+      suppressedOverlay = false;
+    }
+    let beforeRestoreError = null;
+    if (typeof beforeRestore === "function") {
+      try {
+        await beforeRestore({ editor, stashedDraft, name: matched.name, autoDetected });
+      } catch (err) {
+        beforeRestoreError = err;
+      }
+    }
+    if (stashedDraft) {
+      let textToRestore = stashedDraft;
+      const editorNow = getEditorPlainText(editor);
+      if (TICKET_MARKER.test(editorNow)) {
+        TICKET_MARKER.lastIndex = 0;
+        textToRestore = textToRestore.replace(TICKET_MARKER, "").replace(/^[ \t]+/, "");
+      }
+      TICKET_MARKER.lastIndex = 0;
+      if (textToRestore.trim().length > 0) {
+        restoreEditorDraftText(editor, doc, textToRestore, { afterChip: true });
+      } else {
+        moveCaretToEnd(editor, doc);
+      }
+      stashedDraft = "";
+    } else {
+      moveCaretToEnd(editor, doc);
+    }
+    if (beforeRestoreError) throw beforeRestoreError;
 
     return {
       status: "activated",
@@ -4888,7 +5269,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       .then(() => refreshAll(false, true))
       .catch(() => {});
   }
-  async function fillCurrentChatTicket(pathname, cid) {
+  async function fillCurrentChatTicket(pathname, cid, fallbackDraftToken = null) {
     const editor = findComposerEditor(document, cachedFound?.pill || null);
     if (!editor || !cid) throw new Error("请先选择连接并打开聊天输入框。");
     let key = pathname;
@@ -4897,7 +5278,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     if (isHomeUrlPath(pathname)) {
       homeDraftKey ??= "draft:" + crypto.randomUUID();
       key = homeDraftKey;
-      draftToken = getEditorPlainText(editor).matchAll(TICKET_MARKER).next().value?.[1];
+      draftToken = getEditorPlainText(editor).matchAll(TICKET_MARKER).next().value?.[1] || fallbackDraftToken || undefined;
     } else {
       reply = await transport.chatTicket(cid, key, null, true);
       if (location.pathname !== pathname || destroyed) throw new Error("聊天已切换，请重新填入。");
@@ -5170,6 +5551,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     });
     state.connectorDraftActive = false;
     state.pendingHomeActivatedAt = 0;
+    pendingHomeTicket = null;
     unmarkChatPathActivated(curPath);
     state.connectorPicker = null;
     showToast(
@@ -5190,10 +5572,20 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     renderBottom();
     renderTop();
     try {
+      const shouldFillTicket = Boolean(state.dashboard?.capabilities?.sessionTickets && transport.chatTicket);
+      let ticketFilledInHook = false;
       const res = await activateGeminiConnector({
         doc: document,
         pillEl: cachedFound?.pill || findComposerPill(document)?.pill || null,
         targetName,
+        beforeRestore: shouldFillTicket
+          ? async ({ stashedDraft }) => {
+              if (destroyed || location.pathname !== activationPath || state.selectedConnectionId !== activationCid) return;
+              const stashedToken = stashedDraft ? stashedDraft.matchAll(TICKET_MARKER).next().value?.[1] : null;
+              await fillCurrentChatTicket(activationPath, activationCid, stashedToken);
+              ticketFilledInHook = true;
+            }
+          : null,
       });
       if (destroyed || location.pathname !== activationPath || state.selectedConnectionId !== activationCid) return res;
       if (res.status === "activated" || res.status === "already_active") {
@@ -5209,8 +5601,10 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         if (!wasActivated || res.status === "activated") {
           triggerActivateMorph();
         }
-        if (state.dashboard?.capabilities?.sessionTickets && transport.chatTicket) {
+        if (shouldFillTicket && !ticketFilledInHook) {
           await fillCurrentChatTicket(activationPath, activationCid);
+        } else if (ticketFilledInHook) {
+          // fillCurrentChatTicket 已提示「凭证已填入草稿，请检查后发送」
         } else if (res.status === "already_active") {
           showToast(`当前输入框已挂载「${res.name}」，可直接发送`, "ok");
         } else if (res.autoDetected) {

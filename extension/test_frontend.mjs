@@ -1399,7 +1399,7 @@ function makeDoc(...cards) {
 
     editor.addEventListener("input", () => {
       const val = String(editor.value || "");
-      if ((val === "@" || /(?:^|\s)@$/.test(val)) && !menuEl) {
+      if (/^@(?:\s|$)/.test(val) && !menuEl) {
         if (doc.documentElement.getAttribute("data-gb-activating-mention") === "1") {
           suppressedWhileMenuOpened = true;
         }
@@ -1410,8 +1410,8 @@ function makeDoc(...cards) {
           item.addEventListener("click", () => {
             const cleanTitle = label.split(/[,，]/)[0].trim();
             picked.push(cleanTitle);
-            // 模拟 Gemini 将末尾 '@' 替换为官方 \ufeff<Name>\ufeff 芯片并保留原文字
-            editor.value = String(editor.value || "").replace(/@$/, `\ufeff${cleanTitle}\ufeff `);
+            // 模拟 Gemini 将头部 '@' 替换为官方 \ufeff<Name>\ufeff 芯片并保留原文字
+            editor.value = String(editor.value || "").replace(/^@\s?/, `\ufeff${cleanTitle}\ufeff `);
             closeMenu();
           });
           menuEl.append(item);
@@ -1491,7 +1491,7 @@ function makeDoc(...cards) {
     assert.deepEqual(scene.picked, ["Gemini Bridge"], "应选中 Gemini Bridge 菜单项");
     assert.equal(scene.wasSuppressed(), true, "触发 @ 菜单瞬间应已挂上静默防闪烁标记");
     assert.equal(scene.doc.documentElement.getAttribute("data-gb-activating-mention"), null, "激活完成后应清理防闪烁标记");
-    assert.equal(scene.editor.value, "帮我扫描本地项目文件 \ufeffGemini Bridge\ufeff ", "应以空格分隔追加官方芯片并完整保留用户已有输入");
+    assert.equal(scene.editor.value, "\ufeffGemini Bridge\ufeff 帮我扫描本地项目文件", "应在输入头部注入官方芯片并完整保留用户已有输入");
     assert.equal(hasConnectorMentionInEditor(scene.editor, "Gemini Bridge"), true);
     const glowShell = bottom._shadow.querySelector(".gb-bar-shell");
     assert.equal(glowShell?.getAttribute("data-glow"), "on", "激活完成后灵动岛应亮起旋转流光光晕");
@@ -1709,7 +1709,7 @@ function makeDoc(...cards) {
     betaBtn.click();
     await new Promise((r) => setTimeout(r, 240));
     assert.equal(savedName, "Workstation Beta", "点选候选后应持久化保存连接名");
-    assert.equal(scene.editor.value, "检查当前目录 \ufeffWorkstation Beta\ufeff ", "点选后应立即完成芯片挂载并保留原文字");
+    assert.equal(scene.editor.value, "\ufeffWorkstation Beta\ufeff 检查当前目录", "点选后应立即在头部完成芯片挂载并保留原文字");
     ov.destroy();
   }
 
@@ -1770,6 +1770,132 @@ function makeDoc(...cards) {
     const qRes = await activateGeminiConnector({ doc: qDoc, pillEl: qPill, targetName: "Gemini Bridge", timeoutMs: 300 });
     assert.equal(qRes.status, "activated", "Quill 编辑器下应只插入单个 '@' 并成功激活，绝不产生 '@@'");
     assert.equal(qP.textContent, "\ufeffGemini Bridge\ufeff ");
+  }
+
+  // 8F. Quill 多段正文暂存-清空-空框挂芯片-回填正文（以及超时还原）
+  {
+    const makeQuillMultiScene = (allowMenu) => {
+      const qDoc = makeDoc();
+      globalThis.document = qDoc;
+      const qPill = new MockElement("div", { "data-gemini-bridge-composer": "1" });
+      const qEd = new MockElement("div", { contenteditable: "true", role: "textbox" });
+      const blankP = new MockElement("p", {});
+      blankP.append(new MockElement("br", {}));
+      qEd.append(new MockElement("p", {}, "第一段说明"), blankP, new MockElement("p", {}, "第二段补充"));
+      qPill.append(qEd);
+      qDoc.body.children[0].append(qPill);
+      let qMenu = null;
+      let selectedAll = false;
+      const openOnlyWhenEmptyAt = () => {
+        if (allowMenu && qEd.textContent === "@" && !qMenu) {
+          qMenu = new MockElement("div", { role: "menu" });
+          const item = makeMenuItem("Gemini Bridge");
+          item.addEventListener("click", () => {
+            while (qEd.firstChild) qEd.firstChild.remove();
+            qEd.append(new MockElement("p", {}, "\ufeffGemini Bridge\ufeff "));
+            qMenu.remove();
+            qMenu = null;
+          });
+          qMenu.append(item);
+          qDoc.body.append(qMenu);
+        }
+      };
+      qDoc.execCommand = (cmd, _ui, val) => {
+        if (cmd === "selectAll") {
+          selectedAll = true;
+          return true;
+        }
+        if (cmd === "delete") {
+          if (selectedAll) {
+            while (qEd.firstChild) qEd.firstChild.remove();
+            qEd.append(new MockElement("p", {}, ""));
+            selectedAll = false;
+            return true;
+          }
+          const last = qEd.children[qEd.children.length - 1];
+          if (last) last.textContent = String(last.textContent || "").slice(0, -1);
+          return true;
+        }
+        if (cmd === "insertParagraph") {
+          selectedAll = false;
+          qEd.append(new MockElement("p", {}, ""));
+          return true;
+        }
+        if (cmd === "insertText") {
+          selectedAll = false;
+          // 模拟真实 Firefox + Quill 行为：单次 insertText 里的 '\n' 会被吞掉，必须依赖 insertParagraph 分段
+          const stripped = String(val || "").replace(/\r?\n/g, "");
+          let last = qEd.children[qEd.children.length - 1];
+          if (!last) {
+            last = new MockElement("p", {}, "");
+            qEd.append(last);
+          }
+          last.textContent += stripped;
+          openOnlyWhenEmptyAt();
+          return true;
+        }
+        return false;
+      };
+      return { qDoc, qPill, qEd };
+    };
+
+    const okScene = makeQuillMultiScene(true);
+    const okRes = await activateGeminiConnector({
+      doc: okScene.qDoc,
+      pillEl: okScene.qPill,
+      targetName: "Gemini Bridge",
+      timeoutMs: 300,
+    });
+    assert.equal(okRes.status, "activated", "已有含空行的多段正文时，通过暂存清空后空框触发 @ 应稳定激活");
+    const okParagraphs = okScene.qEd.children.map((p) => p.textContent);
+    assert.deepEqual(
+      okParagraphs,
+      ["\ufeffGemini Bridge\ufeff 第一段说明", "", "第二段补充"],
+      "芯片应注入头部并无损保留每一段换行与空行"
+    );
+
+    const failScene = makeQuillMultiScene(false);
+    const failRes = await activateGeminiConnector({
+      doc: failScene.qDoc,
+      pillEl: failScene.qPill,
+      targetName: "Gemini Bridge",
+      timeoutMs: 120,
+    });
+    assert.equal(failRes.status, "menu_timeout", "无菜单时应返回 menu_timeout");
+    const restoredParagraphs = failScene.qEd.children.map((p) => p.textContent);
+    assert.deepEqual(restoredParagraphs, ["第一段说明", "", "第二段补充"], "激活失败时必须原样还原含空行的多段正文");
+
+    // 8G. 带会话凭证时，通过 beforeRestore 将凭证紧贴工具芯片填入头部，再回填正文（避免「工具-正文-凭证」夹心触发拦截）
+    const ticketScene = makeQuillMultiScene(true);
+    const demoToken = "70000000-0000-4000-a000-000000000099";
+    const ticketRes = await activateGeminiConnector({
+      doc: ticketScene.qDoc,
+      pillEl: ticketScene.qPill,
+      targetName: "Gemini Bridge",
+      timeoutMs: 300,
+      beforeRestore: async ({ editor }) => {
+        fillChatTicketDraft(editor, demoToken, ticketScene.qDoc);
+      },
+    });
+    assert.equal(ticketRes.status, "activated");
+    assert.deepEqual(
+      ticketScene.qEd.children.map((p) => p.textContent),
+      [`\ufeffGemini Bridge\ufeff [Gemini Bridge · session_token=${demoToken}] 第一段说明`, "", "第二段补充"],
+      "应按「工具芯片 + 会话凭证 + 含空行多段正文」顺序填入，不再丢失换行"
+    );
+
+    // 取消激活时，工具芯片与 session_token 应一并清除，完整保留多段正文与空行
+    const deactRes = deactivateGeminiConnector({
+      doc: ticketScene.qDoc,
+      pillEl: ticketScene.qPill,
+      targetName: "Gemini Bridge",
+    });
+    assert.equal(deactRes.removedFromEditor, true, "取消激活应同时清理芯片和会话凭证");
+    assert.deepEqual(
+      ticketScene.qEd.children.map((p) => p.textContent.trim()),
+      ["第一段说明", "", "第二段补充"],
+      "取消激活后不应残留 session_token，且应完整保留用户正文与空行"
+    );
   }
 }
 
