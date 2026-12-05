@@ -39,7 +39,9 @@
     return reply.data;
   }
 
-  const SKIP_KEY = "gemini_bridge_skip_web_consent";
+  // v0.1.4 一次性切至 v2 存储键，确保升级后所有用户（含旧版已开启用户）默认关闭自动跳过并重新知晓风险；
+  // 用户再次手动开启后将持久保存至 v2 键，后续重启浏览器/服务均不会再次重置。
+  const SKIP_KEY = "gemini_bridge_skip_web_consent_v2";
   const CONNECTOR_NAME_KEY = "gemini_bridge_connector_name";
   const DISMISSED_UPDATE_KEY = "gemini_bridge_dismissed_update_v1";
 

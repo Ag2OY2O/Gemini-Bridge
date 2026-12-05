@@ -230,10 +230,10 @@ class OwnerNotesTests(unittest.TestCase):
                 store = Store(self.state / "control.sqlite3", note_instance=origin)
                 with store.tx() as db:
                     before = db.execute("SELECT count(*) FROM reply_bindings").fetchone()[0]
-                rejected = await call_as(ticket_b, "codex queue --thread t --message test")
+                rejected = await call_as(ticket_b, "python3 -c \"print('noop')\"")
                 item = next(r for r in native("approvals.list")["items"] if r["id"] == rejected["id"])
-                self.assertIn("from: codex", item["impact"])
-                self.assertEqual(item["command"], "codex queue --thread t --message test")
+                self.assertIn("环境变量", item["impact"])
+                self.assertEqual(item["command"], "python3 -c \"print('noop')\"")
                 native("approvals.decide", id=rejected["id"], decision="deny")
                 with store.tx() as db:
                     self.assertEqual(before, db.execute("SELECT count(*) FROM reply_bindings").fetchone()[0])

@@ -56,10 +56,21 @@ const SESSION_MODE_BADGE = {
   disabled: "暂停",
 };
 
-const RISK_PROMPT_LOCAL = "开启后 Gemini 可以完全自由地控制你的电脑 / 执行命令，不再询问。";
+const RISK_PROMPT_LOCAL =
+  "开启后 Gemini 将可自由读写本机文件并执行命令，不再询问；同时会联动开启「自动跳过网页权限确认」（含运行命令/脚本确认卡）。";
 const RISK_PROMPT_CLOUD =
-  "开启后仅对当前已配置的本机连接确认卡自动点击「始终允许」，其他云端应用（如日历、邮件）仍保留网页确认；本机文件写入、删除与命令执行仍由本机 Gemini Bridge 审批把关。";
-const RISK_CHECK_TEXT = "我已知悉并清楚可能造成危害";
+  "此功能将自动处理当前本机连接的网页权限确认（含运行命令/脚本确认卡），其他云端应用仍保留网页确认。本机写入、删除及命令执行仍受 Bridge 权限系统约束。";
+const RISK_CHECK_TEXT = "我已了解上述风险并自行承担后果";
+const POLICY_LINKS = [
+  {
+    label: "Connected Apps 政策 ↗",
+    href: "https://developers.google.com/connected-apps/connected-apps-policy",
+  },
+  {
+    label: "Gemini 使用准则 ↗",
+    href: "https://support.google.com/gemini/answer/18481641",
+  },
+];
 
 const ICON_PATHS = {
   shield: [
@@ -1152,7 +1163,7 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   color: var(--auto-ink);
 }
 
-/* 摘要区单行开关：自动跳过网页自带确认卡 */
+/* 摘要区单行开关：自动跳过网页权限确认 */
 .gb-switch-row {
   display: flex;
   align-items: center;
@@ -1178,7 +1189,54 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
 
 .gb-switch-info { min-width: 0; }
 .gb-switch-title { font-size: 12.5px; font-weight: 540; color: var(--ink); }
-.gb-switch-sub { font-size: 11px; color: var(--ink-muted); line-height: 1.4; }
+
+.gb-risk-tip {
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--cobalt) 10%, var(--bg-elev));
+  border: 1px solid color-mix(in srgb, var(--cobalt) 22%, var(--border));
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.gb-risk-tip strong {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cobalt-ink);
+}
+.gb-risk-tip p {
+  margin: 0;
+  color: var(--ink);
+}
+
+.gb-risk-warning {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-muted);
+}
+.gb-risk-warning strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--danger);
+}
+.gb-risk-warning p {
+  margin: 0;
+}
+.gb-risk-warning a {
+  color: var(--cobalt-ink);
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.gb-risk-warning a:hover {
+  text-decoration: underline;
+}
 
 .gb-toggle-pill {
   position: relative;
@@ -4787,7 +4845,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
 
     expandedLogIds: new Set(),
 
-    // 是否自动跳过网页自带确认小卡
+    // 是否自动跳过网页权限确认
     skipWebConsent: false,
     // Gemini 网页 @ 菜单挂载的目标 MCP 连接名称（空字符串表示回退至 transport.defaultConnectorName）
     connectorName: "",
@@ -4839,7 +4897,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       .catch(() => {});
   } else if (transport.mode !== "extension") {
     try {
-      state.skipWebConsent = localStorage.getItem("gemini_bridge_skip_web_consent") === "1";
+      state.skipWebConsent = localStorage.getItem("gemini_bridge_skip_web_consent_v2") === "1";
     } catch {}
   }
   if (typeof transport.onSkipWebConsentChange === "function") {
@@ -5285,7 +5343,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       Promise.resolve(transport.setSkipWebConsent(state.skipWebConsent)).catch(() => {});
     } else if (transport.mode !== "extension") {
       try {
-        localStorage.setItem("gemini_bridge_skip_web_consent", state.skipWebConsent ? "1" : "0");
+        localStorage.setItem("gemini_bridge_skip_web_consent_v2", state.skipWebConsent ? "1" : "0");
       } catch {}
     }
     scanWebConsent();
@@ -7280,6 +7338,36 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     return grp;
   }
 
+  function buildSkipWebPolicyBlocks() {
+    const tipBlock = el("div", { class: "gb-risk-tip" }, [
+      el("strong", { text: "ⓘ 官方授权方式" }),
+      el("p", {
+        text: "建议优先在 Gemini「更多 → 自定义」中，将自己注册的工具设为「始终允许（Always allow）」，可显著降低确认卡片的弹出概率。",
+      }),
+    ]);
+
+    const policyLink = (item) =>
+      el("a", {
+        href: item.href,
+        target: "_blank",
+        rel: "noopener noreferrer",
+        text: item.label,
+      });
+
+    const warnBlock = el("div", { class: "gb-risk-warning" }, [
+      el("strong", { text: "平台政策风险" }),
+      el("p", {}, [
+        "自动跳过平台确认（含网页端运行命令/脚本确认卡）可能违反 Google 的 ",
+        policyLink(POLICY_LINKS[0]),
+        " 或 ",
+        policyLink(POLICY_LINKS[1]),
+        "，并可能导致服务使用受限，相关风险需自行承担。",
+      ]),
+    ]);
+
+    return [tipBlock, warnBlock];
+  }
+
   function renderRiskConfirmBox() {
     const req = state.riskConfirm;
     const isLocalAll = req.kind === "auto_all";
@@ -7289,13 +7377,14 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         el("span", { class: "gb-icon-badge", "data-tone": "danger" }, [svgIcon("alert", 14)]),
         el("h4", {
           class: "gb-risk-title",
-          text: isLocalAll ? "确认开启「完全放开」？" : "确认开启「自动跳过网页自带确认卡」？",
+          text: isLocalAll ? "确认开启「完全放开」？" : "确认开启「自动跳过网页权限确认」？",
         }),
       ]),
       el("p", {
         class: "gb-risk-msg",
         text: isLocalAll ? RISK_PROMPT_LOCAL : RISK_PROMPT_CLOUD,
-      })
+      }),
+      ...buildSkipWebPolicyBlocks()
     );
 
     const checkbox = document.createElement("input");
@@ -7941,13 +8030,13 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           );
         }
 
-        // 2. 摘要区开关：允许单独开启/关闭「自动跳过网页自带确认卡」（开启同样弹统一勾选确认框）
+        // 2. 摘要区开关：允许单独开启/关闭「自动跳过网页权限确认」（开启时弹出完整风险确认框）
         const skipToggle = el("button", {
           type: "button",
           class: "gb-toggle-pill",
           role: "switch",
           "aria-checked": String(state.skipWebConsent),
-          "aria-label": "自动跳过网页自带确认卡",
+          "aria-label": "自动跳过网页权限确认",
         });
         skipToggle.addEventListener("click", () => {
           if (state.skipWebConsent) {
@@ -7966,11 +8055,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
                 svgIcon("cloud", 13),
               ]),
               el("div", { class: "gb-switch-info" }, [
-                el("div", { class: "gb-switch-title", text: "自动跳过网页自带的权限小卡片" }),
-                el("div", {
-                  class: "gb-switch-sub",
-                  text: "仅对当前本机连接自动点「始终允许」，其他云端应用仍保留网页确认，本机写入和命令仍由本机审批",
-                }),
+                el("div", { class: "gb-switch-title", text: "自动跳过网页权限确认" }),
               ]),
             ]),
             skipToggle,

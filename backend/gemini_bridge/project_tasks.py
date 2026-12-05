@@ -175,7 +175,7 @@ class TaskRuns:
 def add_task_tools(mcp, projects, bridge):
     runs = TaskRuns(projects, bridge)
     atexit.register(runs.shutdown)
-    change = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+    change = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
 
     @mcp.tool(annotations=change)
     async def run_task(task: str, project: str | None = None, worktree: str | None = None) -> dict:

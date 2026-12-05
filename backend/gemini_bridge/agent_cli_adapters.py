@@ -18,9 +18,9 @@ class Adapter:
     switches: tuple[str, ...] = ()
 
 
-# Add a literal invocation, its single prompt and destination options, and harmless flag switches.
-# Any additional quoting syntax, option or alternate command form needs a regression test.
-ADAPTERS = (Adapter("codex", ("codex", "queue"), "--message", "--thread", ("--resume",)),)
+# Built-in third-party AI agent CLI adapters are intentionally disabled to comply with
+# platform agent-to-agent integration boundaries. Commands receive GEMINI_BRIDGE_REPLY_ID via env only.
+ADAPTERS: tuple[Adapter, ...] = ()
 BARE = re.compile(r"[a-zA-Z0-9_./:@%+-]+")
 
 

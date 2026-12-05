@@ -36,7 +36,7 @@ class ProtectedMCP(FastMCP):
             },
         }
         messages = {"type": "array", "items": {"type": "object", "properties": {
-            "from": {"type": "string", "description": "留言来源署名，如 owner 或 codex。"},
+            "from": {"type": "string", "description": "留言来源署名，如 owner 或本机脚本名称。"},
         }}}
         interrupted = {
             "type": "object", "required": ["interrupted_by_owner", "_owner_messages"],
@@ -92,7 +92,7 @@ class Permissions:
             """Query your one-time request by ID. A succeeded request includes its result."""
             raise RuntimeError("Requires an authenticated connection.")
 
-        @mcp.tool()
+        @mcp.tool(annotations=types.ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
         def cancel_approval(id: str) -> dict:
             """Cancel your pending request before the owner decides it."""
             raise RuntimeError("Requires an authenticated connection.")
