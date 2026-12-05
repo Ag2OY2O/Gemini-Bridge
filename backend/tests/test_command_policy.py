@@ -16,6 +16,42 @@ class CommandPolicyTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertIsNone(command_prefix(value))
 
+    def test_approval_decisions_are_recorded_in_activity(self):
+        cases = (
+            ("allow_once", "已批准（仅本次）。", False),
+            ("allow_all", "已允许全部并更新项目策略。", True),
+            ("allow_similar", "已加入同类放行。", True),
+        )
+        for decision, summary, changes_policy in cases:
+            with self.subTest(decision=decision), TemporaryDirectory() as name:
+                store = Store(Path(name) / "control.sqlite3")
+                store.sync_links("test", {"link": "test connection"})
+                args = {"command": "echo hello"}
+                snapshot = {"permissions": ["command"], "signature": []}
+                with store.tx() as db:
+                    aid = store.enqueue(
+                        db, "test", "link", "demo", "run_command", [name], "fixture",
+                        None, args, snapshot, 0,
+                    )
+
+                store.decide(aid, decision, instance="test")
+                with self.assertRaisesRegex(Problem, "审批已处理"):
+                    store.decide(aid, decision, instance="test")
+
+                activity = store.activity(None)["items"]
+                self.assertEqual(
+                    [(item["action"], item["status"]) for item in activity],
+                    [("run_command", "approved")]
+                    + ([("policy.save", "succeeded")] if changes_policy else [])
+                    + [("run_command", "pending")],
+                )
+                self.assertTrue(all(item["approvalId"] == aid for item in activity))
+                self.assertEqual(activity[0]["summary"], summary)
+                with store.tx() as db:
+                    row = db.execute("SELECT args, snapshot FROM approvals WHERE id=?", (aid,)).fetchone()
+                self.assertEqual(json.loads(row["args"]), args)
+                self.assertEqual(json.loads(row["snapshot"])["signature"], snapshot["signature"])
+
     def test_similar_approval_is_atomic_and_preserves_other_settings(self):
         with TemporaryDirectory() as name:
             store = Store(Path(name) / "control.sqlite3")

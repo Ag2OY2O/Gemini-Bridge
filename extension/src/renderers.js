@@ -249,6 +249,7 @@ const APPROVAL_STATUS_META = {
 
 const ACTIVITY_STATUS_META = {
   pending: { label: "等待中", tone: "ask" },
+  approved: { label: "已批准", tone: "allow" },
   running: { label: "执行中", tone: "running" },
   succeeded: { label: "已完成", tone: "allow" },
   failed: { label: "失败", tone: "deny" },

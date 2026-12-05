@@ -405,6 +405,10 @@ class Store(NoteRouting):
                 self.allow_all(db, row, instance, decision)
             elif state == "approved":
                 db.execute("UPDATE approvals SET status=? WHERE id=?", (state, aid))
+                self.event(
+                    db, aid, row["cid"], row["project"], row["action"], "approved",
+                    "已批准（仅本次）。",
+                )
             else:
                 self.finish(db, row, state, "请求已拒绝。" if state == "denied" else "请求已取消。")
             return self.item(db.execute(query, (aid,)).fetchone())
@@ -481,6 +485,10 @@ class Store(NoteRouting):
         self.event(
             db, aid, cid, project, "policy.save", "succeeded",
             f"已将 {', '.join(changed)} 设为允许，版本 {revision}。",
+        )
+        self.event(
+            db, aid, cid, project, row["action"], "approved",
+            "已允许全部并更新项目策略。" if decision == "allow_all" else "已加入同类放行。",
         )
         self.stale_approvals(db, cid, project, keep=aid)
 
