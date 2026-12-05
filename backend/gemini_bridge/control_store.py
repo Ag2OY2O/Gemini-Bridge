@@ -2,6 +2,7 @@
 
 import json
 import re
+import secrets
 import sqlite3
 import time
 import uuid
@@ -80,6 +81,11 @@ class Store(NoteRouting):
         finally:
             db.close()
 
+    @staticmethod
+    def _generate_session_ticket() -> str:
+        raw = secrets.token_hex(6).upper()
+        return f"GB-{raw[0:4]}-{raw[4:8]}-{raw[8:12]}"
+
     def chat_ticket(self, instance, cid, path, draft_token=None, *, lookup_only=False):
         """Local control plane only. The first registration opts this connection into ticket checks."""
         permanent = isinstance(path, str) and re.fullmatch(r"/(?:u/\d+/)?app/[\w-]{1,160}", path)
@@ -116,7 +122,7 @@ class Store(NoteRouting):
                 if not updated:
                     raise Problem("conflict", "凭证与当前聊天不匹配。")
                 return {"sessionToken": draft_token, "mode": updated["mode"], "revision": updated["revision"]}
-            token = str(uuid.uuid4())
+            token = self._generate_session_ticket()
             db.execute(
                 "INSERT INTO chat_sessions(cid,chat_path,token,mode,revision) VALUES (?,?,?,'inherit',1)",
                 (cid, path, token),

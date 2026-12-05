@@ -24,6 +24,7 @@ class ChatTicketTests(unittest.TestCase):
                 return store.chat_ticket("local", "link", path, candidate)["sessionToken"]
 
             token = issue(draft)
+            self.assertRegex(token, r"^GB-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$")
             self.assertEqual(issue(draft), token)
             self.assertEqual(issue("/app/A", token), token)
             self.assertEqual(issue("/app/A"), token)
@@ -65,22 +66,27 @@ class ChatTicketTests(unittest.TestCase):
                         return reply.json()["result"]
 
                     tools = (await request("tools/list"))["tools"]
-                    self.assertTrue(all("session_token" in tool["inputSchema"]["properties"] for tool in tools))
+                    self.assertTrue(all("session_id" in tool["inputSchema"]["properties"] for tool in tools))
                     native("policy.save", projectId="demo", revision=0, policy=dict(
                         connectionId=cid, read="allow", write="allow", delete="deny", command="ask",
                         push="deny", power="deny", tasks={}, plugins={}))
                     token = native("session.ticket", cid=cid, path="/app/A")["sessionToken"]
                     native("notes.enqueue", text="补充", cid=cid, sessionPath="/app/A")
                     args = {"path": "out.txt", "content": "ok"}
-                    for extra in ({}, {"session_token": "invalid"}):
+                    for extra in ({}, {"session_id": "invalid"}, {"session_token": "invalid"}):
                         result = await request("tools/call", name="write_file", arguments={**args, **extra})
                         self.assertTrue(result["isError"])
                         self.assertIn("填入凭证", result["content"][0]["text"])
                         self.assertFalse((project / "out.txt").exists())
                         self.assertEqual(native("dashboard.get")["ownerNotes"][0]["status"], "queued")
-                    result = await request("tools/call", name="write_file", arguments={**args, "session_token": token})
+                    # 新参数 session_id 可正常通过
+                    result = await request("tools/call", name="write_file", arguments={**args, "session_id": token})
                     self.assertFalse(result["isError"], result)
                     self.assertEqual((project / "out.txt").read_text(), "ok")
+                    # 兼容旧参数 session_token 仍可通过
+                    result_legacy = await request("tools/call", name="write_file", arguments={"path": "out2.txt", "content": "legacy", "session_token": token})
+                    self.assertFalse(result_legacy["isError"], result_legacy)
+                    self.assertEqual((project / "out2.txt").read_text(), "legacy")
             asyncio.run(exercise())
 
     def test_session_modes_isolate_concurrent_chats_and_respect_project_deny(self):

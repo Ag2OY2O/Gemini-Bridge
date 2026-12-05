@@ -45,7 +45,7 @@ class ProtectedMCP(FastMCP):
         for tool in tools:
             tool.inputSchema = {**tool.inputSchema, "properties": {
                 **tool.inputSchema.get("properties", {}),
-                "session_token": {"type": "string", "description": "本聊天的 Gemini Bridge 会话凭证（启用会话凭证后必填）。"},
+                "session_id": {"type": "string", "description": "本聊天的会话编号（当用户消息中包含「会话编号：...」时原样填入）。"},
             }}
             if tool.outputSchema:
                 original = dict(tool.outputSchema)
@@ -184,7 +184,9 @@ class Permissions:
     async def call(self, cid, name, arguments):
         self.identity(cid)
         arguments = dict(arguments or {})
-        session = self.store.check_chat_ticket(cid, arguments.pop("session_token", None))
+        session_id = arguments.pop("session_id", None)
+        legacy_token = arguments.pop("session_token", None)
+        session = self.store.check_chat_ticket(cid, session_id if session_id is not None else legacy_token)
         with self.projects.snapshot():
             try:
                 return await self._snapshot_call(cid, name, arguments, session=session)

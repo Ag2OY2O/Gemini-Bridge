@@ -40,12 +40,21 @@ import {
     setRangeText(text, start, end) { this.value = this.value.slice(0, start) + text + this.value.slice(end); },
     dispatchEvent(event) { events.push(event.type); },
   };
-  const ticket = "70000000-0000-4000-a000-000000000001";
+  const ticket = "GB-4F8A-9C2E-1B7D";
   fillChatTicketDraft(editor, ticket, {});
   fillChatTicketDraft(editor, ticket, {});
-  assert.equal(editor.value, "原有草稿 [Gemini Bridge · session_token=" + ticket + "]");
-  assert.throws(() => fillChatTicketDraft(editor, ticket.replace(/1$/, "2"), {}), /其他会话凭证/);
+  assert.equal(editor.value, "原有草稿\n会话编号：" + ticket);
+  assert.throws(() => fillChatTicketDraft(editor, "GB-4F8A-9C2E-1B7E", {}), /其他会话凭证/);
   assert.deepEqual(events, ["input"]);
+  // 兼容旧 UUIDv4 凭证格式
+  const legacyEd = {
+    tagName: "TEXTAREA", value: "",
+    setRangeText(text, start, end) { this.value = this.value.slice(0, start) + text + this.value.slice(end); },
+    dispatchEvent() {},
+  };
+  const legacyUuid = "70000000-0000-4000-a000-000000000001";
+  fillChatTicketDraft(legacyEd, legacyUuid, {});
+  assert.equal(legacyEd.value, "会话编号：" + legacyUuid);
 }
 
 class MockElement {
@@ -1607,7 +1616,7 @@ function makeDoc(...cards) {
     const fill = ticketScene.doc.querySelector('[data-gemini-bridge-host="bottom"]')._shadow.querySelector('[data-action="fill-chat-ticket"]');
     fill.dispatchEvent({ type: "click", isTrusted: true });
     await new Promise(resolve => setTimeout(resolve, 20));
-    assert.equal(ticketScene.editor.value, "这是新草稿 [Gemini Bridge · session_token=" + token + "]");
+    assert.equal(ticketScene.editor.value, "这是新草稿\n会话编号：" + token);
     ticketOverlay.destroy();
   }
 
@@ -1865,36 +1874,36 @@ function makeDoc(...cards) {
     const restoredParagraphs = failScene.qEd.children.map((p) => p.textContent);
     assert.deepEqual(restoredParagraphs, ["第一段说明", "", "第二段补充"], "激活失败时必须原样还原含空行的多段正文");
 
-    // 8G. 带会话凭证时，通过 beforeRestore 将凭证紧贴工具芯片填入头部，再回填正文（避免「工具-正文-凭证」夹心触发拦截）
+    // 8G. 带会话编号时，通过 beforeRestore + headerMode 渲染自然多行抬头（芯片 -> 会话编号 -> 空行 -> 多段正文）
     const ticketScene = makeQuillMultiScene(true);
-    const demoToken = "70000000-0000-4000-a000-000000000099";
+    const demoToken = "GB-4F8A-9C2E-1B7D";
     const ticketRes = await activateGeminiConnector({
       doc: ticketScene.qDoc,
       pillEl: ticketScene.qPill,
       targetName: "Gemini Bridge",
       timeoutMs: 300,
       beforeRestore: async ({ editor }) => {
-        fillChatTicketDraft(editor, demoToken, ticketScene.qDoc);
+        fillChatTicketDraft(editor, demoToken, ticketScene.qDoc, { headerMode: true });
       },
     });
     assert.equal(ticketRes.status, "activated");
     assert.deepEqual(
       ticketScene.qEd.children.map((p) => p.textContent),
-      [`\ufeffGemini Bridge\ufeff [Gemini Bridge · session_token=${demoToken}] 第一段说明`, "", "第二段补充"],
-      "应按「工具芯片 + 会话凭证 + 含空行多段正文」顺序填入，不再丢失换行"
+      ["\ufeffGemini Bridge\ufeff ", `会话编号：${demoToken}`, "", "第一段说明", "", "第二段补充"],
+      "应按「工具芯片 / 会话编号 / 空行 / 多段正文」自然抬头格式填入"
     );
 
-    // 取消激活时，工具芯片与 session_token 应一并清除，完整保留多段正文与空行
+    // 取消激活时，工具芯片、会话编号与抬头空行应一并清除，完整保留多段正文与中间空行
     const deactRes = deactivateGeminiConnector({
       doc: ticketScene.qDoc,
       pillEl: ticketScene.qPill,
       targetName: "Gemini Bridge",
     });
-    assert.equal(deactRes.removedFromEditor, true, "取消激活应同时清理芯片和会话凭证");
+    assert.equal(deactRes.removedFromEditor, true, "取消激活应同时清理芯片和会话编号");
     assert.deepEqual(
       ticketScene.qEd.children.map((p) => p.textContent.trim()),
       ["第一段说明", "", "第二段补充"],
-      "取消激活后不应残留 session_token，且应完整保留用户正文与空行"
+      "取消激活后不应残留会话编号或抬头空行，且应完整保留用户正文与中间空行"
     );
   }
 }
@@ -2751,4 +2760,101 @@ function makeDoc(...cards) {
   updOverlay.destroy();
 }
 
-console.log("[test_frontend] ALL PASSED (consent flat/nested/hijacked/gem-banner + strict policy summary + manifests + live overlay glow + command split button + stopCall + approvalId binding + compact home island + bidirectional shuttle & reload handoff + workspaceAdd 0/1/many & legacy fallback + connector one-click activation + auto-consent always-allow & path reveal + owner_notes + session_modes + repo_update)");
+// ============================================================
+// 13. 激活状态持久化（localStorage）与后端 dashboard.chatSessions 兜底识别
+// ============================================================
+{
+  const origLocalStorage = globalThis.localStorage;
+  const origSessionStorage = globalThis.sessionStorage;
+  const localMap = new Map();
+  const makeStorage = (map) => ({
+    getItem(k) { return map.has(k) ? map.get(k) : null; },
+    setItem(k, v) { map.set(k, String(v)); },
+    removeItem(k) { map.delete(k); },
+  });
+  globalThis.localStorage = makeStorage(localMap);
+  globalThis.sessionStorage = makeStorage(new Map());
+
+  const makePersistScene = (pathname, chatSessions = []) => {
+    const composer = new MockElement("div", { "data-gemini-bridge-composer": "1" });
+    composer._rect = { left: 260, top: 640, width: 760, height: 96, right: 1020, bottom: 736 };
+    const editor = new MockElement("textarea", { role: "textbox" });
+    composer.append(editor);
+    const doc = makeDoc(composer);
+    globalThis.document = doc;
+    globalThis.location = { origin: "https://gemini.google.com", pathname };
+    globalThis.window = {
+      innerWidth: 1280,
+      innerHeight: 800,
+      location: globalThis.location,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const ov = mountGeminiBridgeOverlay({
+      transport: {
+        mode: "extension",
+        defaultConnectorName: "Gemini Bridge",
+        getDashboard: async () => ({
+          service: { state: "ready", version: "0.1.3", port: 47645 },
+          enforcement: "active",
+          capabilities: { workspaceAdd: true, sessionTickets: true, sessionModes: true },
+          projects: [{ id: "demo", path: "/tmp/demo", tasks: [], isDefault: true }],
+          connections: [{ id: "conn_1", label: "Gemini Web" }],
+          policies: [
+            {
+              projectId: "demo",
+              connectionId: "conn_1",
+              revision: 1,
+              policy: { read: "allow", write: "ask", delete: "ask", push: "deny", power: "deny", command: "ask", commandAllowPrefixes: [], tasks: {}, plugins: {} },
+            },
+          ],
+          plugins: [],
+          pendingCount: 0,
+          activeCalls: [],
+          lastToolCall: null,
+          ownerNotes: [],
+          chatSessions,
+        }),
+        listApprovals: async () => ({ items: [] }),
+        listActivity: async () => ({ items: [], nextCursor: null }),
+      },
+      shadowMode: "open",
+    });
+    return { doc, ov };
+  };
+
+  try {
+    // 13A. 浏览器重启后 sessionStorage 与 localStorage 都为空，且长对话首轮未渲染进 DOM -> 凭后端 dashboard.chatSessions 兜底识别为已激活
+    const s1 = makePersistScene("/app/long-chat-1", [{ cid: "conn_1", path: "/app/long-chat-1", mode: "inherit" }]);
+    await new Promise((r) => setTimeout(r, 35));
+    const btn1 = s1.doc.querySelector('[data-gemini-bridge-host="bottom"]')._shadow.querySelector('[data-action="activate-connector"]');
+    assert.equal(btn1?.getAttribute("data-activated"), "true", "后端 chatSessions 存在当前会话时应自动恢复为已激活");
+
+    // 13B. 主动点击取消激活 -> 持久化写入 localStorage 的 deactivated 列表，模拟重启重载后仍保持未激活，不被 chatSessions 覆盖
+    btn1.dispatchEvent({ type: "click", isTrusted: true });
+    await new Promise((r) => setTimeout(r, 20));
+    const deactRaw = globalThis.localStorage.getItem("gemini_bridge_deactivated_paths_v1");
+    assert.ok(deactRaw && deactRaw.includes("/app/long-chat-1"), "主动取消激活应持久化到 localStorage");
+    s1.ov.destroy();
+
+    const s2 = makePersistScene("/app/long-chat-1", [{ cid: "conn_1", path: "/app/long-chat-1", mode: "inherit" }]);
+    await new Promise((r) => setTimeout(r, 35));
+    const btn2 = s2.doc.querySelector('[data-gemini-bridge-host="bottom"]')._shadow.querySelector('[data-action="activate-connector"]');
+    assert.equal(btn2?.getAttribute("data-activated"), "false", "手动取消激活后重启重载仍应保持未激活");
+    s2.ov.destroy();
+
+    // 13C. localStorage 中的已激活记录跨浏览器重启（sessionStorage 为空、chatSessions 为空）仍能直接恢复为已激活
+    globalThis.localStorage.setItem("gemini_bridge_activated_paths_v1", JSON.stringify(["/app/local-chat-2"]));
+    globalThis.sessionStorage = makeStorage(new Map());
+    const s3 = makePersistScene("/app/local-chat-2", []);
+    await new Promise((r) => setTimeout(r, 35));
+    const btn3 = s3.doc.querySelector('[data-gemini-bridge-host="bottom"]')._shadow.querySelector('[data-action="activate-connector"]');
+    assert.equal(btn3?.getAttribute("data-activated"), "true", "localStorage 中的激活路径在 sessionStorage 清空后仍应恢复为已激活");
+    s3.ov.destroy();
+  } finally {
+    globalThis.localStorage = origLocalStorage;
+    globalThis.sessionStorage = origSessionStorage;
+  }
+}
+
+console.log("[test_frontend] ALL PASSED (consent flat/nested/hijacked/gem-banner + strict policy summary + manifests + live overlay glow + command split button + stopCall + approvalId binding + compact home island + bidirectional shuttle & reload handoff + workspaceAdd 0/1/many & legacy fallback + connector one-click activation + auto-consent always-allow & path reveal + owner_notes + session_modes + repo_update + activation_persistence)");

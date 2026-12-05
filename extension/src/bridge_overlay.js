@@ -3693,23 +3693,123 @@ function moveCaretToEnd(editor, doc) {
   sel.addRange(range);
 }
 
-const TICKET_MARKER = /\[Gemini Bridge · session_token=([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\]/g;
+const TICKET_ID_PATTERN =
+  "(?:GB-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}|[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
+const TICKET_VALUE_RE = new RegExp(`^${TICKET_ID_PATTERN}$`, "i");
+const TICKET_MARKER = new RegExp(
+  `(?:会话编号[：:]\\s*(${TICKET_ID_PATTERN})|\\[Gemini Bridge · session_token=(${TICKET_ID_PATTERN})\\])`,
+  "gi"
+);
 
-export function fillChatTicketDraft(editor, token, doc = document) {
-  const marker = "[Gemini Bridge · session_token=" + token + "]";
-  if (marker.match(TICKET_MARKER)?.[0] !== marker) throw new Error("本机返回的会话凭证无效。");
+function formatTicketMarker(token) {
+  return `会话编号：${token}`;
+}
+
+function extractTicketTokens(text) {
+  const out = [];
+  const raw = String(text ?? "");
+  TICKET_MARKER.lastIndex = 0;
+  let m;
+  while ((m = TICKET_MARKER.exec(raw)) !== null) {
+    const val = m[1] || m[2];
+    if (val) out.push(val);
+  }
+  TICKET_MARKER.lastIndex = 0;
+  return out;
+}
+
+function appendParagraphBreak(editor, doc, { blank = false } = {}) {
+  const beforeBlocks = editor.children?.length ?? 0;
+  let broke = false;
+  if (typeof doc.execCommand === "function") {
+    try {
+      broke = Boolean(doc.execCommand("insertParagraph", false));
+    } catch {}
+  }
+  const afterBlocks = editor.children?.length ?? 0;
+  if (!broke || afterBlocks <= beforeBlocks) {
+    const p = doc.createElement("p");
+    if (blank) p.append(doc.createElement("br"));
+    editor.append(p);
+    moveCaretToEnd(editor, doc);
+    return true;
+  }
+  return false;
+}
+
+function appendPlainLine(editor, doc, line) {
+  if (!line) return false;
+  let lineInserted = false;
+  if (typeof doc.execCommand === "function") {
+    try {
+      const beforeLen = getEditorPlainText(editor).length;
+      if (doc.execCommand("insertText", false, line)) {
+        lineInserted = getEditorPlainText(editor).length > beforeLen;
+      }
+    } catch {}
+  }
+  if (!lineInserted) {
+    const lastBlock = findLastEditableBlock(editor) || editor;
+    if (lastBlock.firstChild && lastBlock.firstChild.nodeType === 1 && lastBlock.firstChild.tagName?.toLowerCase() === "br") {
+      lastBlock.firstChild.remove?.();
+    }
+    lastBlock.append(doc.createTextNode(line));
+    return true;
+  }
+  return false;
+}
+
+export function fillChatTicketDraft(editor, token, doc = document, { headerMode = false } = {}) {
+  const cleanToken = String(token ?? "").trim();
+  if (!TICKET_VALUE_RE.test(cleanToken)) throw new Error("本机返回的会话凭证无效。");
+  const marker = formatTicketMarker(cleanToken);
   const before = getEditorPlainText(editor);
-  const markers = before.match(TICKET_MARKER) || [];
-  if (markers.some(value => value !== marker)) throw new Error("草稿中已有其他会话凭证，请核对。");
-  if (markers.length) return;
-  const addition = (before.trim() && !/\s$/.test(before) ? " " : "") + marker;
+  const existingTokens = extractTicketTokens(before);
+  if (existingTokens.some((value) => value.toLowerCase() !== cleanToken.toLowerCase())) {
+    throw new Error("草稿中已有其他会话凭证，请核对。");
+  }
+  if (existingTokens.length) return;
   moveCaretToEnd(editor, doc);
   if (editor.tagName === "TEXTAREA" || editor.tagName === "INPUT") {
+    const addition = headerMode
+      ? (before.trim() ? "\n" : "") + marker + "\n\n"
+      : (before.trim() ? "\n" : "") + marker;
     editor.setRangeText(addition, before.length, before.length, "end");
     editor.dispatchEvent(makeInputEvent("input", "insertText", addition));
-  } else if (!doc.execCommand?.("insertText", false, addition)) {
+    return;
+  }
+  // 方案 3 自然多行抬头：
+  // - headerMode（紧随 @工具芯片 后）：芯片换行 -> 「会话编号：...」 -> 空一行 -> 正文起始行
+  // - 普通模式（单独点「填入凭证」）：若有草稿则另起一行写入「会话编号：...」
+  if (headerMode) {
+    let anyDomFallback = false;
+    if (before.trim().length > 0) {
+      anyDomFallback = appendParagraphBreak(editor, doc) || anyDomFallback;
+    }
+    anyDomFallback = appendPlainLine(editor, doc, marker) || anyDomFallback;
+    anyDomFallback = appendParagraphBreak(editor, doc, { blank: true }) || anyDomFallback;
+    anyDomFallback = appendParagraphBreak(editor, doc) || anyDomFallback;
+    if (anyDomFallback) {
+      const inp = makeInputEvent("input", "insertText", `\n${marker}\n\n`);
+      if (inp) editor.dispatchEvent(inp);
+    }
+    moveCaretToEnd(editor, doc);
+    return;
+  }
+  let anyDomFallback = false;
+  if (before.trim().length > 0) {
+    anyDomFallback = appendParagraphBreak(editor, doc) || anyDomFallback;
+  }
+  const beforeInsertLen = getEditorPlainText(editor).length;
+  anyDomFallback = appendPlainLine(editor, doc, marker) || anyDomFallback;
+  if (getEditorPlainText(editor).length <= beforeInsertLen) {
     throw new Error("无法填入当前输入框，请点一下草稿后重试。");
   }
+  if (anyDomFallback) {
+    const inp = makeInputEvent("input", "insertText", marker);
+    if (inp) editor.dispatchEvent(inp);
+  }
+  moveCaretToEnd(editor, doc);
 }
 
 function extractBlockTextWithBreaks(node) {
@@ -3837,8 +3937,8 @@ function restoreEditorDraftText(editor, doc, draftText, { afterChip = false } = 
   }
 
   moveCaretToEnd(editor, doc);
-  const cur = getEditorPlainText(editor);
-  const needsSpace = afterChip && cur.length > 0 && !/\s$/.test(cur) && !/^\s/.test(normalizedDraft);
+  const lastBlockText = String((findLastEditableBlock(editor) || editor).textContent ?? "");
+  const needsSpace = afterChip && lastBlockText.length > 0 && !/\s$/.test(lastBlockText) && !/^\s/.test(normalizedDraft);
   const textToInsert = (needsSpace ? " " : "") + normalizedDraft;
   const lines = textToInsert.split("\n");
 
@@ -3847,43 +3947,11 @@ function restoreEditorDraftText(editor, doc, draftText, { afterChip = false } = 
   let anyDomFallback = false;
   for (let i = 0; i < lines.length; i++) {
     if (i > 0) {
-      const beforeBlocks = editor.children?.length ?? 0;
-      let broke = false;
-      if (typeof doc.execCommand === "function") {
-        try {
-          broke = Boolean(doc.execCommand("insertParagraph", false));
-        } catch {}
-      }
-      const afterBlocks = editor.children?.length ?? 0;
-      if (!broke || afterBlocks <= beforeBlocks) {
-        const p = doc.createElement("p");
-        if (lines[i].length === 0) {
-          p.append(doc.createElement("br"));
-        }
-        editor.append(p);
-        moveCaretToEnd(editor, doc);
-        anyDomFallback = true;
-      }
+      anyDomFallback = appendParagraphBreak(editor, doc, { blank: lines[i].length === 0 }) || anyDomFallback;
     }
     const line = lines[i];
     if (line.length > 0) {
-      let lineInserted = false;
-      if (typeof doc.execCommand === "function") {
-        try {
-          const beforeLen = getEditorPlainText(editor).length;
-          if (doc.execCommand("insertText", false, line)) {
-            lineInserted = getEditorPlainText(editor).length > beforeLen;
-          }
-        } catch {}
-      }
-      if (!lineInserted) {
-        const lastBlock = findLastEditableBlock(editor) || editor;
-        if (lastBlock.firstChild && lastBlock.firstChild.nodeType === 1 && lastBlock.firstChild.tagName?.toLowerCase() === "br") {
-          lastBlock.firstChild.remove?.();
-        }
-        lastBlock.append(doc.createTextNode(line));
-        anyDomFallback = true;
-      }
+      anyDomFallback = appendPlainLine(editor, doc, line) || anyDomFallback;
     }
   }
   if (anyDomFallback) {
@@ -4103,7 +4171,7 @@ function findFirstTicketTextNode(root) {
 }
 
 function stripTicketMarkersFromText(text) {
-  return String(text ?? "").replace(new RegExp(`[ \\t]*${TICKET_MARKER.source}[ \\t]*`, "g"), (m, _g, offset, full) => {
+  return String(text ?? "").replace(new RegExp(`[ \\t]*${TICKET_MARKER.source}[ \\t]*`, "gi"), (m, _g1, _g2, offset, full) => {
     const beforeCh = offset > 0 ? full[offset - 1] : "";
     const afterCh = offset + m.length < full.length ? full[offset + m.length] : "";
     return beforeCh && afterCh && !/\s/.test(beforeCh) && !/\s/.test(afterCh) ? " " : "";
@@ -4142,7 +4210,7 @@ function removeTicketMarkersFromEditor(editor, doc) {
     }
     if (
       !deletedByExec ||
-      (node.isConnected !== false && String(node.nodeValue ?? "").includes("[Gemini Bridge · session_token="))
+      (node.isConnected !== false && extractTicketTokens(node.nodeValue).length > 0)
     ) {
       const nextVal = val.slice(0, start) + val.slice(end);
       if (nextVal.length > 0) node.nodeValue = nextVal;
@@ -4266,9 +4334,27 @@ export function deactivateGeminiConnector({ doc = document, pillEl = null, targe
     if (inp) editor.dispatchEvent(inp);
   }
 
-  // 一并移除草稿中注入的会话凭证标记，避免取消激活后残留 [Gemini Bridge · session_token=...]
+  // 一并移除草稿中注入的会话编号 / 旧格式凭证标记
   if (removeTicketMarkersFromEditor(editor, doc)) {
     removed = true;
+  }
+
+  // 清除因移除头部芯片与「会话编号：...」抬头而留下的顶部空白段落（保留用户正文内部的空行）
+  if (removed && editor.children && editor.children.length > 1) {
+    let trimmedLeading = false;
+    while (editor.children.length > 1) {
+      const first = editor.children[0];
+      const tag = first?.tagName?.toLowerCase();
+      if (tag !== "p" && tag !== "div") break;
+      const firstClean = String(first.textContent ?? "").replace(/[\u200b-\u200d\ufeff]/g, "").trim();
+      if (firstClean.length > 0) break;
+      first.remove?.();
+      trimmedLeading = true;
+    }
+    if (trimmedLeading) {
+      const inp = makeInputEvent("input", "deleteContentBackward", null);
+      if (inp) editor.dispatchEvent(inp);
+    }
   }
 
   // 若清空后仅剩空白空格且无其他芯片，顺手删空让 Quill 恢复空态 placeholder
@@ -4443,11 +4529,9 @@ export async function activateGeminiConnector({
     if (stashedDraft) {
       let textToRestore = stashedDraft;
       const editorNow = getEditorPlainText(editor);
-      if (TICKET_MARKER.test(editorNow)) {
-        TICKET_MARKER.lastIndex = 0;
-        textToRestore = textToRestore.replace(TICKET_MARKER, "").replace(/^[ \t]+/, "");
+      if (extractTicketTokens(editorNow).length > 0) {
+        textToRestore = stripTicketMarkersFromText(textToRestore).replace(/^(?:[ \t]*\n)+/, "").replace(/^[ \t]+/, "");
       }
-      TICKET_MARKER.lastIndex = 0;
       if (textToRestore.trim().length > 0) {
         restoreEditorDraftText(editor, doc, textToRestore, { afterChip: true });
       } else {
@@ -4710,8 +4794,8 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     connectorNameDraft: "",
     activatingConnector: false,
     connectorDraftActive: false, // 当前输入框内是否实时挂载着目标芯片
-    activatedChatPaths: new Set(), // 当前已挂载过工具的会话路径
-    deactivatedChatPaths: new Set(), // 本次页面生命周期内主动取消激活的会话路径（覆盖后端会话记录兜底）
+    activatedChatPaths: new Set(), // 当前已挂载过工具的会话路径（持久化至 localStorage）
+    deactivatedChatPaths: new Set(), // 主动取消激活的会话路径（持久化至 localStorage，覆盖后端会话记录兜底）
     pendingHomeActivatedAt: 0, // 首页激活后等待首条消息跳转到具体会话时承接状态
     connectorPicker: null, // { candidates: string[], draft: string, error: string } | null
     detectedConsentCards: [],
@@ -5247,6 +5331,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   }
 
   const ACTIVATED_PATHS_KEY = "gemini_bridge_activated_paths_v1";
+  const DEACTIVATED_PATHS_KEY = "gemini_bridge_deactivated_paths_v1";
   let homeDraftKey = null;
   let pendingHomeTicket = null;
   const firstUserTurn = () => document.querySelector("user-query, [data-message-author-role='user']");
@@ -5261,7 +5346,10 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     pending.path = pathname;
     pending.expires ??= Date.now() + 30000;
     const first = firstUserTurn();
-    if (!first?.textContent?.includes(pending.marker)) return;
+    const firstText = first?.textContent || "";
+    if (!firstText.includes(pending.marker) && !extractTicketTokens(firstText).some((t) => t.toLowerCase() === pending.token.toLowerCase())) {
+      return;
+    }
     pendingHomeTicket = null;
     // Bind only if the user's sent message contains this tab's pending ticket.
     // The explicit fill action also retries this local binding after reload.
@@ -5269,7 +5357,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       .then(() => refreshAll(false, true))
       .catch(() => {});
   }
-  async function fillCurrentChatTicket(pathname, cid, fallbackDraftToken = null) {
+  async function fillCurrentChatTicket(pathname, cid, fallbackDraftToken = null, { headerMode = false } = {}) {
     const editor = findComposerEditor(document, cachedFound?.pill || null);
     if (!editor || !cid) throw new Error("请先选择连接并打开聊天输入框。");
     let key = pathname;
@@ -5278,14 +5366,14 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     if (isHomeUrlPath(pathname)) {
       homeDraftKey ??= "draft:" + crypto.randomUUID();
       key = homeDraftKey;
-      draftToken = getEditorPlainText(editor).matchAll(TICKET_MARKER).next().value?.[1] || fallbackDraftToken || undefined;
+      draftToken = extractTicketTokens(getEditorPlainText(editor))[0] || fallbackDraftToken || undefined;
     } else {
       reply = await transport.chatTicket(cid, key, null, true);
       if (location.pathname !== pathname || destroyed) throw new Error("聊天已切换，请重新填入。");
       if (!reply.sessionToken) {
         const firstTurn = firstUserTurn();
         if (!firstTurn) throw new Error("请等聊天记录加载后再点「填入凭证」。");
-        draftToken = (firstTurn.textContent || "").matchAll(TICKET_MARKER).next().value?.[1];
+        draftToken = extractTicketTokens(firstTurn.textContent || "")[0];
       }
     }
     if (!reply?.sessionToken) reply = await transport.chatTicket(cid, key, draftToken);
@@ -5293,48 +5381,58 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         !editor.isConnected || editor !== findComposerEditor(document, cachedFound?.pill || null)) {
       throw new Error("聊天或输入框已切换，请在当前聊天重新点「填入凭证」。");
     }
-    fillChatTicketDraft(editor, reply.sessionToken);
+    fillChatTicketDraft(editor, reply.sessionToken, document, { headerMode });
     if (isHomeUrlPath(pathname)) {
-      pendingHomeTicket = { cid, token: reply.sessionToken, marker: "[Gemini Bridge · session_token=" + reply.sessionToken + "]" };
+      pendingHomeTicket = { cid, token: reply.sessionToken, marker: formatTicketMarker(reply.sessionToken) };
     }
-    showToast("凭证已填入草稿，请检查后发送", "ok");
+    showToast("会话编号已填入草稿，请检查后发送", "ok");
     refreshAll(false, true);
   }
-  try {
-    const rawPaths = globalThis.sessionStorage?.getItem(ACTIVATED_PATHS_KEY);
-    if (rawPaths) {
-      const parsed = JSON.parse(rawPaths);
-      if (Array.isArray(parsed)) {
-        for (const p of parsed) {
-          if (typeof p === "string" && p.startsWith("/")) state.activatedChatPaths.add(p);
+  function loadPathSet(key, targetSet, fallbackStorage = null) {
+    try {
+      const raw = globalThis.localStorage?.getItem(key) ?? fallbackStorage?.getItem?.(key);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          for (const p of parsed) {
+            if (typeof p === "string" && p.startsWith("/")) targetSet.add(p);
+          }
         }
       }
-    }
-  } catch {}
+    } catch {}
+  }
+  loadPathSet(ACTIVATED_PATHS_KEY, state.activatedChatPaths, globalThis.sessionStorage);
+  loadPathSet(DEACTIVATED_PATHS_KEY, state.deactivatedChatPaths);
+  for (const p of state.deactivatedChatPaths) {
+    state.activatedChatPaths.delete(p);
+  }
 
-  function persistActivatedPaths() {
+  function persistPathSet(key, targetSet, maxItems = 100) {
     try {
-      const arr = [...state.activatedChatPaths].slice(-50);
-      globalThis.sessionStorage?.setItem(ACTIVATED_PATHS_KEY, JSON.stringify(arr));
+      const arr = [...targetSet].slice(-maxItems);
+      globalThis.localStorage?.setItem(key, JSON.stringify(arr));
     } catch {}
   }
 
   function markChatPathActivated(pathname) {
     if (!pathname || isHomeUrlPath(pathname)) return;
-    state.deactivatedChatPaths.delete(pathname);
+    if (state.deactivatedChatPaths.delete(pathname)) {
+      persistPathSet(DEACTIVATED_PATHS_KEY, state.deactivatedChatPaths);
+    }
     if (!state.activatedChatPaths.has(pathname)) {
       state.activatedChatPaths.add(pathname);
-      persistActivatedPaths();
+      persistPathSet(ACTIVATED_PATHS_KEY, state.activatedChatPaths);
     }
   }
 
   function unmarkChatPathActivated(pathname) {
     if (!pathname) return;
-    if (!isHomeUrlPath(pathname)) {
+    if (!isHomeUrlPath(pathname) && !state.deactivatedChatPaths.has(pathname)) {
       state.deactivatedChatPaths.add(pathname);
+      persistPathSet(DEACTIVATED_PATHS_KEY, state.deactivatedChatPaths);
     }
     if (state.activatedChatPaths.delete(pathname)) {
-      persistActivatedPaths();
+      persistPathSet(ACTIVATED_PATHS_KEY, state.activatedChatPaths);
     }
   }
 
@@ -5361,8 +5459,11 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     const curPath = location.pathname || "/";
     if (!isHomeUrlPath(curPath)) {
       if (state.activatedChatPaths.has(curPath)) return true;
-      if (!state.deactivatedChatPaths.has(curPath) && hasSentConnectorInChat(document, effectiveConnectorName())) {
-        return true;
+      if (!state.deactivatedChatPaths.has(curPath)) {
+        if (currentChatSession()) return true;
+        if (hasSentConnectorInChat(document, effectiveConnectorName())) {
+          return true;
+        }
       }
     }
     return false;
@@ -5581,8 +5682,8 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         beforeRestore: shouldFillTicket
           ? async ({ stashedDraft }) => {
               if (destroyed || location.pathname !== activationPath || state.selectedConnectionId !== activationCid) return;
-              const stashedToken = stashedDraft ? stashedDraft.matchAll(TICKET_MARKER).next().value?.[1] : null;
-              await fillCurrentChatTicket(activationPath, activationCid, stashedToken);
+              const stashedToken = stashedDraft ? extractTicketTokens(stashedDraft)[0] || null : null;
+              await fillCurrentChatTicket(activationPath, activationCid, stashedToken, { headerMode: true });
               ticketFilledInHook = true;
             }
           : null,
