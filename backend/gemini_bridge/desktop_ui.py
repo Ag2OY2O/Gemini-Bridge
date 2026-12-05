@@ -11,6 +11,7 @@ from __future__ import annotations
 import functools
 import http.server
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -27,7 +28,9 @@ from .control_store import Store
 from .owner_auth import OwnerAuth, TICKET, ensure_secret_url_token
 from .settings import read_json, state_dir, state_lock, write_json
 
-ALLOWED_STATIC_EXTS = {".html", ".js", ".css", ".svg", ".png"}
+logger = logging.getLogger(__name__)
+
+ALLOWED_STATIC_EXTS = {".html", ".js", ".css", ".svg", ".png", ".ico"}
 OWNER_URL_TICKET_RE = re.compile(r"/owner/([A-Za-z0-9_-]{32}|[0-9a-f]{48})(?:[/?#]|$)")
 APPROVE_CMD_TICKET_RE = re.compile(r"\bapprove\s+(?:--\s+)?([A-Za-z0-9_-]{32}|[0-9a-f]{48})\b")
 
@@ -683,12 +686,15 @@ class DesktopBridgeApi:
         return {"ok": ok}
 
     def set_always_on_top(self, enabled: bool) -> dict:
-        self._user_pinned = bool(enabled)
+        target = bool(enabled)
         if self._window is not None:
-            try:
-                self._window.on_top = self._user_pinned
-            except Exception:
-                pass
+            if not set_window_on_top(self._window, target):
+                return {
+                    "ok": False,
+                    "alwaysOnTop": self._user_pinned,
+                    "error": "切换窗口置顶失败",
+                }
+        self._user_pinned = target
         return {"ok": True, "alwaysOnTop": self._user_pinned}
 
     def open_skill_folder(self) -> dict:
@@ -853,10 +859,120 @@ class ApprovalWatcher:
                 continue
 
 
+def set_window_on_top(window, enabled: bool) -> bool:
+    """线程安全地切换窗口置顶状态，避免 pywebview WinForms 跨线程写 Form.TopMost 导致界面卡死。"""
+    target = bool(enabled)
+    if window is None:
+        return False
+    if sys.platform == "win32":
+        uid = getattr(window, "uid", None)
+        if uid is not None:
+            # Windows 下对真实 pywebview 窗口仅走 WinForms UI 线程派发 + Win32 SetWindowPos；
+            # 异常或未找到窗体时记录日志并直接返回 False，绝不回退写 window.on_top 避免跨线程死锁。
+            try:
+                import ctypes
+                from webview.platforms import winforms  # type: ignore
+
+                form = winforms.BrowserView.instances.get(uid)
+                if form is None or getattr(form, "IsDisposed", False):
+                    logger.warning(
+                        "Cannot toggle always-on-top: WinForms window instance unavailable (uid=%s)",
+                        uid,
+                    )
+                    return False
+
+                HWND_TOPMOST = -1
+                HWND_NOTOPMOST = -2
+                SWP_NOSIZE = 0x0001
+                SWP_NOMOVE = 0x0002
+                SWP_NOACTIVATE = 0x0010
+                user32 = ctypes.windll.user32
+
+                def _apply() -> None:
+                    if getattr(form, "IsDisposed", False):
+                        return
+                    hwnd = int(form.Handle.ToInt64())
+                    insert_after = HWND_TOPMOST if target else HWND_NOTOPMOST
+                    user32.SetWindowPos(
+                        ctypes.c_void_p(hwnd),
+                        ctypes.c_void_p(insert_after),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    )
+
+                if form.InvokeRequired:
+                    from System import Action  # type: ignore
+
+                    form.BeginInvoke(Action(_apply))
+                else:
+                    _apply()
+                # 仅同步 pywebview 内部标志，避免再次触发非线程安全的 winforms.set_on_top
+                try:
+                    setattr(window, "_Window__on_top", target)
+                except Exception:
+                    pass
+                return True
+            except Exception:
+                logger.warning(
+                    "Failed to toggle always-on-top on Windows via Win32 SetWindowPos (uid=%s)",
+                    uid,
+                    exc_info=True,
+                )
+                return False
+    try:
+        window.on_top = target
+        return True
+    except Exception:
+        logger.warning("Failed to toggle window.on_top", exc_info=True)
+        return False
+
+
+def _set_windows_app_user_model_id(app_id: str = "GeminiBridge.DesktopCompanion") -> None:
+    """为 Windows 进程设置独立 AppUserModelID，确保任务栏显示专属应用图标而非 Python 默认图标。"""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
+    except Exception:
+        pass
+
+
+def _resolve_window_icon(ui_dir: Path, directory: Path) -> str | None:
+    """定位桌面窗口与任务栏使用的 .ico 应用图标（必要时自动从高清 PNG 生成缓存）。"""
+    icons_dir = ui_dir / "icons"
+    ico_path = icons_dir / "icon.ico"
+    if ico_path.is_file():
+        return str(ico_path.resolve())
+    for png_name in ("icon-256.png", "icon-128.png", "icon-48.png", "icon-32.png"):
+        png_path = icons_dir / png_name
+        if png_path.is_file():
+            try:
+                from PIL import Image  # type: ignore
+
+                directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+                cached_ico = directory / "app_icon.ico"
+                with Image.open(png_path) as img:
+                    rgba = img.convert("RGBA")
+                    rgba.save(
+                        cached_ico,
+                        format="ICO",
+                        sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+                    )
+                return str(cached_ico.resolve())
+            except Exception:
+                return None
+    return None
+
+
 def _load_tray_image(ui_dir: Path):
     from PIL import Image, ImageDraw  # type: ignore
 
-    for name in ("icon-48.png", "icon-128.png", "icon-32.png"):
+    for name in ("icon-128.png", "icon-48.png", "icon-256.png", "icon-32.png", "icon.ico"):
         icon_path = ui_dir / "icons" / name
         if icon_path.is_file():
             return Image.open(icon_path)
@@ -884,7 +1000,10 @@ def run_desktop_companion(
             "桌面伴侣依赖尚未安装，请先运行：pip install -e './backend[desktop]'（或使用 scripts/install.ps1 -Desktop）。"
         ) from exc
 
+    _set_windows_app_user_model_id()
+
     ui_dir = resolve_ui_dir()
+    window_icon = _resolve_window_icon(ui_dir, directory)
     assets = LocalStaticAssetServer(ui_dir)
     assets.start()
 
@@ -909,7 +1028,7 @@ def run_desktop_companion(
             window.show()
             window.restore()
             if force_top or api.user_pinned:
-                window.on_top = True
+                set_window_on_top(window, True)
             if focus_approvals:
                 window.evaluate_js(
                     "window.__geminiBridgeDesktopFocusApprovals && window.__geminiBridgeDesktopFocusApprovals()"
@@ -920,7 +1039,7 @@ def run_desktop_companion(
     def clear_temp_top():
         if not api.user_pinned:
             try:
-                window.on_top = False
+                set_window_on_top(window, False)
             except Exception:
                 pass
 
@@ -977,7 +1096,14 @@ def run_desktop_companion(
                 copy_to_clipboard(info["mcpEndpoint"])
 
         def toggle_pin_action(_icon, _item):
-            api.set_always_on_top(not api.user_pinned)
+            res = api.set_always_on_top(not api.user_pinned)
+            try:
+                pinned_js = "true" if res.get("alwaysOnTop") else "false"
+                window.evaluate_js(
+                    f"window.__geminiBridgeDesktopSyncPin && window.__geminiBridgeDesktopSyncPin({pinned_js})"
+                )
+            except Exception:
+                pass
 
         def toggle_service_action(_icon, _item):
             if controller is None:
@@ -1020,7 +1146,11 @@ def run_desktop_companion(
         start_tray()
 
     try:
-        webview.start(on_loaded, gui="edgechromium" if sys.platform == "win32" else None)
+        webview.start(
+            on_loaded,
+            gui="edgechromium" if sys.platform == "win32" else None,
+            icon=window_icon,
+        )
     finally:
         exiting.set()
         watcher.stop()

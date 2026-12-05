@@ -40,7 +40,7 @@ if ($Desktop) {
     $pkgRoot = (& $python -c "import gemini_bridge, pathlib; print(pathlib.Path(gemini_bridge.__file__).parent)").Trim()
     $uiDest = Join-Path $pkgRoot 'ui_assets'
     New-Item -ItemType Directory -Force (Join-Path $uiDest 'icons') | Out-Null
-    foreach ($rel in @('api.js','client.js','index.html','panel.js','renderers.js','style.css','icons\icon.svg','icons\icon-16.png','icons\icon-32.png','icons\icon-48.png','icons\icon-128.png')) {
+    foreach ($rel in @('api.js','client.js','index.html','panel.js','renderers.js','style.css','icons\icon.svg','icons\icon.ico','icons\icon-16.png','icons\icon-32.png','icons\icon-48.png','icons\icon-128.png','icons\icon-256.png')) {
         $src = Join-Path (Join-Path $repo 'extension\src') $rel
         if (Test-Path $src) {
             Copy-Item $src (Join-Path $uiDest $rel) -Force
@@ -74,6 +74,10 @@ if ($Desktop -and $Shortcut) {
     $sc.TargetPath = Join-Path $bin 'pythonw.exe'
     $sc.Arguments = '-m gemini_bridge.cli app'
     $sc.WorkingDirectory = $env:USERPROFILE
+    $icoPath = Join-Path $uiDest 'icons\icon.ico'
+    if (Test-Path $icoPath) {
+        $sc.IconLocation = "$icoPath,0"
+    }
     $sc.Description = 'Gemini Bridge 独立桌面审批伴侣（配合官方 Gemini 桌面客户端）'
     $sc.Save()
     Write-Output "Created desktop shortcut: $lnkPath"

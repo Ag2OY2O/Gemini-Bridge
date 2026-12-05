@@ -147,6 +147,10 @@
   color-scheme: light;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 *,
 *::before,
 *::after {
@@ -1807,11 +1811,117 @@ button:disabled {
 
 .desktop-bar {
   margin: 8px 12px 4px;
-  padding: 10px 11px;
+  padding: 0;
   border-radius: var(--radius-md);
   background: var(--surface);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.desktop-collapse-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 11px;
+}
+
+.desktop-bar[data-collapsed="false"] .desktop-collapse-head {
+  border-bottom: 1px solid var(--border);
+}
+
+.desktop-collapse-trigger {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.desktop-collapse-chevron {
+  flex: none;
+  color: var(--ink-muted);
+  transition: transform 0.16s ease;
+}
+
+.desktop-bar[data-collapsed="true"] .desktop-collapse-chevron {
+  transform: rotate(-90deg);
+}
+
+.desktop-collapse-title {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.desktop-collapse-summary {
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.desktop-collapse-summary[data-state="running"] {
+  color: var(--ok);
+}
+
+.desktop-collapse-summary[data-state="starting"],
+.desktop-collapse-summary[data-state="stopping"] {
+  color: var(--warn);
+}
+
+.desktop-collapse-summary[data-state="error"] {
+  color: var(--danger);
+}
+
+.desktop-collapse-pending {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.desktop-collapse-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.desktop-quick-copy {
+  padding: 2px 8px;
+  font-size: 11px;
+  color: var(--cobalt-soft-ink);
+  background: var(--cobalt-soft);
+  border-color: transparent;
+}
+
+.desktop-collapse-hint {
+  font-size: 11px;
+  color: var(--ink-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.desktop-bar-body {
+  padding: 9px 11px 10px;
   display: flex;
   flex-direction: column;
   gap: 8px;

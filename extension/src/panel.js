@@ -82,6 +82,7 @@ const state = {
 
   desktopInfo: null,
   alwaysOnTop: false,
+  desktopBarCollapsed: false,
   desktopFormInitialized: false,
   desktopFormDirty: false,
   desktopForm: {
@@ -850,10 +851,32 @@ function renderDesktopBar() {
   const hintEl = $("desktop-pair-hint");
   const stopBtn = $("desktop-stop-call");
   const skillBtn = $("desktop-open-skill");
+  const bodyEl = $("desktop-bar-body");
+  const toggleBtn = $("desktop-bar-toggle");
+  const toggleLabelEl = $("desktop-bar-toggle-label");
+  const summaryEl = $("desktop-collapse-summary");
+  const pendingBadgeEl = $("desktop-collapse-pending");
+  const quickCopyBtn = $("desktop-quick-copy");
 
   const lifecycle = info?.lifecycle || (state.dashboard?.service?.state === "ready" ? "running" : "stopped");
   const activeAuth = info?.authMode || state.desktopForm.authMode || "oauth";
   const isRunningOrStarting = lifecycle === "running" || lifecycle === "starting";
+  const isCompatSelected = info?.canControlService
+    ? state.desktopForm.authMode === "secret-url"
+    : activeAuth === "secret-url";
+
+  const collapsed = Boolean(state.desktopBarCollapsed);
+  bar.dataset.collapsed = String(collapsed);
+  if (bodyEl) {
+    bodyEl.hidden = collapsed;
+  }
+  if (toggleBtn) {
+    toggleBtn.setAttribute("aria-expanded", String(!collapsed));
+    toggleBtn.title = collapsed ? "展开连接与配对操作栏" : "收起连接与配对操作栏";
+  }
+  if (toggleLabelEl) {
+    toggleLabelEl.textContent = collapsed ? "展开" : "收起";
+  }
 
   if (controlsEl) {
     controlsEl.hidden = !info?.canControlService;
@@ -866,16 +889,27 @@ function renderDesktopBar() {
     compatCheck.checked = state.desktopForm.authMode === "secret-url";
   }
   if (rotateBtn) {
-    rotateBtn.hidden = state.desktopForm.authMode !== "secret-url" && activeAuth !== "secret-url";
+    rotateBtn.hidden = !isCompatSelected && activeAuth !== "secret-url";
     rotateBtn.disabled = state.desktopServiceBusy;
   }
   if (compatNote) {
-    compatNote.hidden = state.desktopForm.authMode !== "secret-url";
+    compatNote.hidden = !isCompatSelected;
+    if (isCompatSelected) {
+      compatNote.textContent =
+        isRunningOrStarting && activeAuth !== "secret-url"
+          ? "已勾选兼容客户端授权（256 位随机私密网址，免配对码），点击上方「应用并重启」后生效。"
+          : "已启用 256 位随机私密网址，无需配对码，桌面客户端与网页端均可直接粘贴绑定；请勿外泄该网址，写/删/命令仍需本机审批。";
+    }
   }
+  const modeTag = info?.mode ? " · " + info.mode : "";
+  const lifecycleText = (LIFECYCLE_LABELS[lifecycle] || lifecycle) + (isRunningOrStarting ? modeTag : "");
   if (lifecycleEl) {
     lifecycleEl.dataset.state = lifecycle;
-    const modeTag = info?.mode ? " · " + info.mode : "";
-    lifecycleEl.textContent = (LIFECYCLE_LABELS[lifecycle] || lifecycle) + (isRunningOrStarting ? modeTag : "");
+    lifecycleEl.textContent = lifecycleText;
+  }
+  if (summaryEl) {
+    summaryEl.dataset.state = lifecycle;
+    summaryEl.textContent = lifecycleText;
   }
   if (startBtn && stopSvcBtn) {
     startBtn.disabled = state.desktopServiceBusy || lifecycle === "starting" || lifecycle === "stopping";
@@ -916,11 +950,21 @@ function renderDesktopBar() {
       copyBtn.disabled = true;
     }
   }
+  const hasValidEndpoint = Boolean(
+    endpoint && endpoint.startsWith("http") && lifecycle !== "starting" && lifecycle !== "error"
+  );
+  if (quickCopyBtn) {
+    quickCopyBtn.hidden = !collapsed || !hasValidEndpoint;
+  }
   if (pairForm) {
-    pairForm.hidden = activeAuth === "secret-url";
+    pairForm.hidden = isCompatSelected;
+  }
+  const pendingLinks = !isCompatSelected && activeAuth === "oauth" ? Number(info?.pendingLinks ?? 0) : 0;
+  if (pendingBadgeEl) {
+    pendingBadgeEl.hidden = pendingLinks <= 0;
+    pendingBadgeEl.textContent = "待配对 " + pendingLinks;
   }
   if (hintEl) {
-    const pendingLinks = activeAuth === "oauth" ? Number(info?.pendingLinks ?? 0) : 0;
     if (pendingLinks > 0) {
       hintEl.hidden = false;
       hintEl.textContent = "检测到 " + pendingLinks + " 个待确认配对请求，请从浏览器确认页复制配对码并点击「批准配对」。";
@@ -1107,13 +1151,40 @@ function setupControls() {
   $("pending-callout").addEventListener("click", () => setActiveTab("approvals", true));
 
   if (IS_DESKTOP) {
+    try {
+      state.desktopBarCollapsed = localStorage.getItem("gemini_bridge_desktop_bar_collapsed") === "1";
+    } catch {}
+
+    const toggleDesktopBar = () => {
+      state.desktopBarCollapsed = !state.desktopBarCollapsed;
+      try {
+        localStorage.setItem("gemini_bridge_desktop_bar_collapsed", state.desktopBarCollapsed ? "1" : "0");
+      } catch {}
+      renderDesktopBar();
+    };
+    $("desktop-bar-toggle")?.addEventListener("click", toggleDesktopBar);
+    $("desktop-bar-toggle-label")?.addEventListener("click", toggleDesktopBar);
+
+    let pinBusy = false;
     $("pin-toggle")?.addEventListener("click", async () => {
+      if (pinBusy) return;
+      pinBusy = true;
       const next = !state.alwaysOnTop;
-      const res = await setAlwaysOnTop(next);
-      if (res?.ok !== false) {
-        state.alwaysOnTop = Boolean(res?.alwaysOnTop ?? next);
-        renderDesktopBar();
-        showToast(state.alwaysOnTop ? "已开启窗口置顶" : "已取消窗口置顶");
+      try {
+        const res = await setAlwaysOnTop(next);
+        if (res?.ok !== false) {
+          state.alwaysOnTop = Boolean(res?.alwaysOnTop ?? next);
+          renderDesktopBar();
+          showToast(state.alwaysOnTop ? "已开启窗口置顶" : "已取消窗口置顶");
+        } else {
+          state.alwaysOnTop = Boolean(res?.alwaysOnTop ?? state.alwaysOnTop);
+          renderDesktopBar();
+          showToast(res?.error || "切换窗口置顶失败", "error");
+        }
+      } catch (err) {
+        showToast(err?.message || "切换窗口置顶失败", "error");
+      } finally {
+        pinBusy = false;
       }
     });
 
@@ -1215,7 +1286,7 @@ function setupControls() {
       }
     });
 
-    $("desktop-copy-endpoint")?.addEventListener("click", async () => {
+    const copyEndpointUrl = async () => {
       const endpoint = $("desktop-endpoint")?.textContent?.trim();
       if (!endpoint || !endpoint.startsWith("http")) return;
       const res = await copyDesktopText(endpoint);
@@ -1229,6 +1300,11 @@ function setupControls() {
           showToast("复制失败，请手动选中网址复制", "error");
         }
       }
+    };
+    $("desktop-copy-endpoint")?.addEventListener("click", copyEndpointUrl);
+    $("desktop-quick-copy")?.addEventListener("click", (event) => {
+      event.stopPropagation();
+      copyEndpointUrl();
     });
 
     $("desktop-pair-form")?.addEventListener("submit", async (event) => {
@@ -1300,6 +1376,11 @@ function setupControls() {
       state.approvalFilter = "pending";
       setActiveTab("approvals");
       refreshAll(false, true);
+    };
+
+    globalThis.__geminiBridgeDesktopSyncPin = (pinned) => {
+      state.alwaysOnTop = Boolean(pinned);
+      renderDesktopBar();
     };
   }
 

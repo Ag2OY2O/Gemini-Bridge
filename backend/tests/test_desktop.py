@@ -28,6 +28,7 @@ from gemini_bridge.desktop_ui import (
     LocalStaticAssetServer,
     ServiceController,
     SingleInstanceGuard,
+    _resolve_window_icon,
     count_pending_links,
     extract_approval_code,
     load_desktop_prefs,
@@ -35,6 +36,7 @@ from gemini_bridge.desktop_ui import (
     resolve_ui_dir,
     sanitize_desktop_prefs,
     save_desktop_prefs,
+    set_window_on_top,
 )
 from gemini_bridge.owner_auth import OwnerAuth, SCOPE, ensure_secret_url_token, secret_connection_id
 from gemini_bridge.service import build_app
@@ -493,6 +495,69 @@ class DesktopUiTests(unittest.TestCase):
                         cancellation.calls.pop((cid, 99), None)
 
             asyncio.run(exercise())
+
+    def test_window_icon_and_safe_on_top(self):
+        ui_dir = resolve_ui_dir()
+        with tempfile.TemporaryDirectory() as tmp:
+            icon_path = _resolve_window_icon(ui_dir, Path(tmp))
+            self.assertIsNotNone(icon_path)
+            self.assertTrue(Path(icon_path).is_file())
+            self.assertEqual(Path(icon_path).suffix.lower(), ".ico")
+
+            # 静态服务允许读取 icon.ico
+            srv = LocalStaticAssetServer(ui_dir)
+            srv.start()
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=2)
+                conn.request("GET", "/icons/icon.ico")
+                resp = conn.getresponse()
+                data = resp.read()
+                self.assertEqual(resp.status, 200)
+                self.assertGreater(len(data), 100)
+                conn.close()
+            finally:
+                srv.stop()
+
+            # 无 uid 的轻量 Mock 窗口安全走 on_top 属性
+            class DummyWindow:
+                on_top = False
+
+            dummy = DummyWindow()
+            self.assertTrue(set_window_on_top(dummy, True))
+            self.assertTrue(dummy.on_top)
+            self.assertTrue(set_window_on_top(dummy, False))
+            self.assertFalse(dummy.on_top)
+
+            # Windows 下带 uid 的 pywebview 窗口异常/未命中实例时，绝不回退写 window.on_top
+            class GuardedWin32Window:
+                uid = "missing-winforms-uid"
+
+                @property
+                def on_top(self):
+                    return False
+
+                @on_top.setter
+                def on_top(self, _value):
+                    raise AssertionError("win32 真实窗口异常路径绝不能回退写 window.on_top")
+
+            guarded = GuardedWin32Window()
+            with patch("gemini_bridge.desktop_ui.sys.platform", "win32"):
+                with self.assertLogs("gemini_bridge.desktop_ui", level="WARNING"):
+                    self.assertFalse(set_window_on_top(guarded, True))
+
+            api = DesktopBridgeApi(Path(tmp))
+            api.attach_window(guarded)
+            with patch("gemini_bridge.desktop_ui.sys.platform", "win32"):
+                with self.assertLogs("gemini_bridge.desktop_ui", level="WARNING"):
+                    res = api.set_always_on_top(True)
+            self.assertFalse(res["ok"])
+            self.assertFalse(res["alwaysOnTop"])
+            self.assertFalse(api.user_pinned)
+
+        # CSS 必须包含全局 [hidden] { display: none !important; } 防止 flex 覆盖隐藏配对码表单
+        css = (ui_dir / "style.css").read_text(encoding="utf-8")
+        self.assertIn("[hidden]", css)
+        self.assertIn("display: none !important;", css)
 
 
 if __name__ == "__main__":

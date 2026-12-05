@@ -45,8 +45,24 @@
       <select id="scenario-select" class="preview-select"></select>
     </section>
 
-    <section id="desktop-bar" class="desktop-bar" hidden aria-label="桌面客户端快捷操作">
-      <div id="desktop-service-controls" class="desktop-service-controls" hidden>
+    <section id="desktop-bar" class="desktop-bar" hidden aria-label="桌面客户端快捷操作" data-collapsed="false">
+      <div class="desktop-collapse-head">
+        <button id="desktop-bar-toggle" class="desktop-collapse-trigger" type="button" aria-expanded="true" aria-controls="desktop-bar-body" title="收起连接与配对操作栏">
+          <svg class="desktop-collapse-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m6 9 6 6 6-6"/>
+          </svg>
+          <span class="desktop-collapse-title">连接与配对</span>
+          <span id="desktop-collapse-summary" class="desktop-collapse-summary" data-state="stopped">已停止</span>
+          <span id="desktop-collapse-pending" class="desktop-collapse-pending" hidden>0</span>
+        </button>
+        <div class="desktop-collapse-actions">
+          <button id="desktop-quick-copy" class="desktop-chip-btn desktop-quick-copy" type="button" hidden title="复制 MCP 网址">复制网址</button>
+          <span id="desktop-bar-toggle-label" class="desktop-collapse-hint" aria-hidden="true">收起</span>
+        </div>
+      </div>
+
+      <div id="desktop-bar-body" class="desktop-bar-body">
+        <div id="desktop-service-controls" class="desktop-service-controls" hidden>
         <div class="desktop-row">
           <div class="desktop-seg" role="radiogroup" aria-label="服务启动模式">
             <button id="desktop-mode-tunnel" class="desktop-seg-btn" type="button" role="radio" aria-checked="true" data-mode="tunnel">tunnel</button>
@@ -92,6 +108,7 @@
         <button id="desktop-add-folder" class="desktop-chip-btn" type="button">+ 添加本机目录</button>
         <button id="desktop-open-skill" class="desktop-chip-btn" type="button">打开 Skill 目录</button>
         <button id="desktop-stop-call" class="desktop-chip-btn danger" type="button" hidden>停止运行中命令</button>
+      </div>
       </div>
     </section>
 
