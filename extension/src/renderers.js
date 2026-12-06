@@ -1445,6 +1445,10 @@ export function renderOverviewPanel(container, state, handlers) {
 
   const activeConnId = state.selectedConnectionId || dash.connections[0]?.id || "";
 
+  const canRemove =
+    Boolean(dash?.capabilities?.workspaceRemove || state.desktopInfo) &&
+    typeof handlers?.onConfirmRemoveProject === "function";
+
   for (const project of dash.projects) {
     const polEntry = dash.policies.find(
       (p) => p.projectId === project.id && p.policy?.connectionId === activeConnId
@@ -1474,17 +1478,57 @@ export function renderOverviewPanel(container, state, handlers) {
       card.append(el("p", { class: "section-sub", text: "无预设任务" }));
     }
 
-    const configBtn = el("button", {
-      type: "button",
-      class: "btn btn-tonal",
-      text: "配置权限",
-    });
-    configBtn.addEventListener("click", () => handlers.onOpenProjectPermissions(project.id));
+    const actions = el("div", { class: "project-actions" });
+    const confirmingRemove = canRemove && state.removingProjectConfirmId === project.id;
+    const removingThis = state.removingProjectId === project.id;
+
+    if (confirmingRemove) {
+      const confirmBtn = el("button", {
+        type: "button",
+        class: "btn btn-danger-solid",
+        "data-action": "confirm-remove-workspace",
+        "data-project-id": project.id,
+        disabled: removingThis,
+        title: "仅从已登记列表移除，不会删除本地目录",
+        text: removingThis ? "移除中…" : "确认移除",
+      });
+      confirmBtn.addEventListener("click", () => handlers.onConfirmRemoveProject(project.id));
+      const cancelBtn = el("button", {
+        type: "button",
+        class: "btn",
+        "data-action": "cancel-remove-workspace",
+        disabled: removingThis,
+        text: "取消",
+      });
+      cancelBtn.addEventListener("click", () => handlers.onCancelRemoveProject());
+      actions.append(confirmBtn, cancelBtn);
+    } else {
+      if (canRemove) {
+        const removeBtn = el("button", {
+          type: "button",
+          class: "btn btn-danger",
+          "data-action": "remove-workspace",
+          "data-project-id": project.id,
+          disabled: Boolean(state.removingProjectId),
+          title: `仅从列表移除「${project.id}」，不删除本地目录`,
+          text: "移除",
+        });
+        removeBtn.addEventListener("click", () => handlers.onRequestRemoveProject(project.id));
+        actions.append(removeBtn);
+      }
+      const configBtn = el("button", {
+        type: "button",
+        class: "btn btn-tonal",
+        text: "配置权限",
+      });
+      configBtn.addEventListener("click", () => handlers.onOpenProjectPermissions(project.id));
+      actions.append(configBtn);
+    }
 
     card.append(
       el("div", { class: "project-foot" }, [
-        el("span", { text: summaryText }),
-        configBtn,
+        el("span", { text: confirmingRemove ? "仅从列表移除（不删本地目录）" : summaryText }),
+        actions,
       ])
     );
     container.append(card);

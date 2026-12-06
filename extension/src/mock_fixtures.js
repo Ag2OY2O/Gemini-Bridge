@@ -245,7 +245,7 @@ function buildScenarioState(scenarioId) {
       dashboard: {
         service: { state: "ready", version: "0.1.0", port: 47645 },
         registry: "ready",
-        capabilities: { command: true, workspaceAdd: true, pathReveal: true },
+        capabilities: { command: true, workspaceAdd: true, workspaceRemove: true, pathReveal: true },
         projects: [],
         plugins: [],
         enforcement: "active",
@@ -266,7 +266,7 @@ function buildScenarioState(scenarioId) {
       dashboard: {
         service: { state: "ready", version: "0.1.0", port: 47645 },
         registry: "ready",
-        capabilities: { command: true, workspaceAdd: true, pathReveal: true },
+        capabilities: { command: true, workspaceAdd: true, workspaceRemove: true, pathReveal: true },
         projects: [baseProjects[0]],
         plugins: [],
         enforcement: "active",
@@ -413,7 +413,7 @@ function buildScenarioState(scenarioId) {
     dashboard: {
       service: { state: "ready", version: "0.1.0", port: 47645 },
       registry: "ready",
-      capabilities: { command: true, workspaceAdd: true, pathReveal: true },
+      capabilities: { command: true, workspaceAdd: true, workspaceRemove: true, pathReveal: true },
       projects: baseProjects,
       plugins: installedPlugins,
       enforcement: "active",
@@ -769,6 +769,52 @@ export class MockWorkbenchBackend {
       log: `path=${normalizedPath}\nisDefault=${shouldDefault}`,
     });
     return clone(created);
+  }
+
+  async removeWorkspace(rawProjectId) {
+    await new Promise((r) => setTimeout(r, 120));
+    this._checkTransport();
+    const dash = this.state.dashboard;
+    if (!dash || dash.service?.state !== "ready") {
+      throw makeErr("unavailable", "本机权限服务未就绪。");
+    }
+    const id = String(rawProjectId ?? "").trim();
+    if (!id) {
+      throw makeErr("invalid_project", "请指定要移除的工作区名称。");
+    }
+    const idx = dash.projects.findIndex((p) => p.id === id);
+    if (idx < 0) {
+      throw makeErr("unknown_project", `未找到工作区：${id}`);
+    }
+    const [removed] = dash.projects.splice(idx, 1);
+    if (removed.isDefault && dash.projects.length > 0) {
+      dash.projects[0].isDefault = true;
+    }
+    dash.policies = (dash.policies ?? []).filter((entry) => entry.projectId !== id);
+    for (const item of this.state.approvals ?? []) {
+      if (item.projectId === id && (item.status === "pending" || item.status === "approved")) {
+        item.status = "stale";
+      }
+    }
+    this._recountPending();
+    this.state.activities.unshift({
+      id: `act_ws_rm_${Date.now()}`,
+      approvalId: null,
+      connectionId: dash.connections?.[0]?.id ?? "",
+      source: "Gemini Bridge",
+      projectId: id,
+      action: "projects.remove",
+      actionLabel: "移除工作区",
+      status: "succeeded",
+      createdAt: new Date().toISOString(),
+      summary: `已从列表移除工作区「${id}」（仅移除登记，本地目录未删除）`,
+      log: `path=${removed.path}\nisDefault=${removed.isDefault}`,
+    });
+    return {
+      removedId: id,
+      defaultProjectId: dash.projects.find((p) => p.isDefault)?.id ?? dash.projects[0]?.id ?? null,
+      projectsCount: dash.projects.length,
+    };
   }
 
   async revealPath(rawPath, projectId = null) {

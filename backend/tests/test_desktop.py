@@ -39,8 +39,10 @@ from gemini_bridge.desktop_ui import (
     set_window_on_top,
 )
 from gemini_bridge.owner_auth import OwnerAuth, SCOPE, ensure_secret_url_token, secret_connection_id
+from gemini_bridge.project_registry import Projects
 from gemini_bridge.service import build_app
-from gemini_bridge.settings import write_json
+from gemini_bridge.settings import read_json, write_json
+from gemini_bridge.workspace_admin import WorkspaceAdmin
 
 
 class DesktopUiTests(unittest.TestCase):
@@ -558,6 +560,103 @@ class DesktopUiTests(unittest.TestCase):
         css = (ui_dir / "style.css").read_text(encoding="utf-8")
         self.assertIn("[hidden]", css)
         self.assertIn("display: none !important;", css)
+
+    def test_projects_remove_preserves_disk_dir_and_cleans_control_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "state"
+            state.mkdir()
+            ws1 = Path(tmp) / "ws-one"
+            ws2 = Path(tmp) / "ws-two"
+            ws1.mkdir()
+            ws2.mkdir()
+            sentinel1 = ws1 / "keep-me.txt"
+            sentinel1.write_text("still-on-disk", encoding="utf-8")
+
+            registry_path = state / "projects.json"
+            write_json(registry_path, {
+                "default": "ws-one",
+                "projects": {
+                    "ws-one": {"root": str(ws1), "instructions": [], "tasks": {}},
+                    "ws-two": {"root": str(ws2), "instructions": [], "tasks": {}},
+                },
+            })
+
+            # 1) 离线桌面伴侣 API：移除默认工作区 ws-one 后应自动顺延 ws-two，且磁盘目录完好无损
+            api = DesktopBridgeApi(state)
+            off_reply = api.remove_project("ws-one")
+            self.assertTrue(off_reply["ok"], off_reply)
+            self.assertEqual(off_reply["removedId"], "ws-one")
+            self.assertEqual(off_reply["defaultProjectId"], "ws-two")
+            self.assertTrue(sentinel1.is_file())
+            self.assertEqual(sentinel1.read_text(encoding="utf-8"), "still-on-disk")
+            disk_after_off = read_json(registry_path, {})
+            self.assertEqual(disk_after_off["default"], "ws-two")
+            self.assertNotIn("ws-one", disk_after_off["projects"])
+
+            # 2) 在线热管理 WorkspaceAdmin：移除 ws-two 时同步清理权限表、把 pending 审批置 stale、刷新目录列表且保留磁盘目录
+            sentinel2 = ws2 / "keep-two.txt"
+            sentinel2.write_text("safe", encoding="utf-8")
+            origin = "https://bridge.example.com"
+            store = Store(state / "control.sqlite3")
+            projects_map = {"ws-two": {"root": str(ws2), "tasks": {}}}
+            store.register_catalog(
+                origin,
+                {
+                    "default": "ws-two",
+                    "projects": projects_map,
+                    "plugins": [],
+                    "commands": True,
+                },
+                {"conn_test": "Test"},
+            )
+            store.sync_links(origin, {"conn_test": "Test"})
+            store.save(
+                "ws-two",
+                {
+                    "connectionId": "conn_test",
+                    "read": "allow",
+                    "write": "ask",
+                    "delete": "deny",
+                    "push": "deny",
+                    "power": "deny",
+                    "command": "ask",
+                    "commandAllowPrefixes": [],
+                    "tasks": {},
+                    "plugins": {},
+                },
+                0,
+                projects_map,
+                set(),
+                commands=True,
+            )
+            with store.tx() as db:
+                aid = store.enqueue(
+                    db,
+                    origin,
+                    "conn_test",
+                    "ws-two",
+                    "write_file",
+                    ["keep-two.txt"],
+                    "test",
+                    None,
+                    {"path": "keep-two.txt"},
+                    {"action": "write_file"},
+                    1,
+                )
+            catalog = Projects(registry_path, state, state)
+            admin = WorkspaceAdmin(catalog, store, origin, registry_path, write_json)
+            live_result = admin.remove("ws-two")
+            self.assertEqual(live_result, {"removedId": "ws-two", "defaultProjectId": None, "projectsCount": 0})
+            self.assertEqual(catalog.config["projects"], {})
+            self.assertEqual(store.catalog(origin)["projects"], {})
+            with store.tx() as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM policies").fetchone()[0], 0)
+                status = db.execute("SELECT status FROM approvals WHERE id=?", (aid,)).fetchone()[0]
+                self.assertEqual(status, "stale")
+            self.assertTrue(sentinel2.is_file())
+
+            with self.assertRaises(ValueError):
+                admin.remove("missing-ws")
 
 
 if __name__ == "__main__":

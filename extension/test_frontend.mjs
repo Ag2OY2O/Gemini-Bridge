@@ -16,6 +16,7 @@ import {
   formatInstallCommand,
   isWindowsPlatform,
   renderActivityPanel,
+  renderOverviewPanel,
   renderOwnerNotesSection,
   sampleProjectPath,
 } from "./src/renderers.js";
@@ -1187,7 +1188,9 @@ function makeDoc(...cards) {
   let dashCalls = 0;
   let savePolicyCalls = 0;
   let workspaceAddEnabled = true;
+  let workspaceRemoveEnabled = true;
   const addCalls = [];
+  const removeCalls = [];
 
   const wsTransport = {
     mode: "preview",
@@ -1197,7 +1200,11 @@ function makeDoc(...cards) {
         service: { state: "ready", version: "0.1.0", port: 47645 },
         registry: "ready",
         enforcement: "active",
-        capabilities: workspaceAddEnabled ? { command: true, workspaceAdd: true } : { command: true },
+        capabilities: {
+          command: true,
+          workspaceAdd: workspaceAddEnabled,
+          workspaceRemove: workspaceRemoveEnabled,
+        },
         projects: projects.map((p) => ({ ...p })),
         plugins: [],
         connections: [{ id: "conn_ws", label: "Gemini · ws" }],
@@ -1251,6 +1258,22 @@ function makeDoc(...cards) {
       const item = { id, path: rawPath, tasks: [], isDefault };
       projects.push(item);
       return { ...item };
+    },
+    removeWorkspace: async (projectId) => {
+      removeCalls.push(projectId);
+      const idx = projects.findIndex((p) => p.id === projectId);
+      if (idx < 0) {
+        throw Object.assign(new Error(`未知项目：${projectId}`), { code: "unknown_project" });
+      }
+      const [removed] = projects.splice(idx, 1);
+      if (removed.isDefault && projects.length > 0) {
+        projects[0].isDefault = true;
+      }
+      return {
+        removedId: projectId,
+        defaultProjectId: projects.find((p) => p.isDefault)?.id ?? projects[0]?.id ?? null,
+        projectsCount: projects.length,
+      };
     },
   };
 
@@ -1362,8 +1385,9 @@ function makeDoc(...cards) {
   assert.equal(savePolicyCalls, 0, "全流程均未自动授予任何权限");
   ov0.destroy();
 
-  // 7D. 旧宿主不支持 capabilities.workspaceAdd 时自动降级（单工作区静态标签，不渲染无效添加按钮）
+  // 7D. 旧宿主不支持 capabilities.workspaceAdd / workspaceRemove 时自动降级（单工作区静态标签，不渲染无效添加/移除按钮）
   workspaceAddEnabled = false;
+  workspaceRemoveEnabled = false;
   projects = [{ id: "demo-app", path: "/workspace/demo-app", tasks: [], isDefault: true }];
   const docLegacy = makeWsDoc();
   const ovLegacy = mountGeminiBridgeOverlay({ transport: wsTransport, shadowMode: "open" });
@@ -1373,7 +1397,95 @@ function makeDoc(...cards) {
   bottomL._shadow.querySelectorAll(".gb-bar-btn").find((b) => b.textContent.includes("demo-app")).click();
   assert.equal(topL._shadow.querySelector(".gb-proj-trigger"), null, "旧宿主单工作区时不应渲染添加下拉触发器");
   assert.equal(topL._shadow.querySelector('[data-action="open-workspace-add"]'), null, "旧宿主无 workspaceAdd 能力时不应显示添加按钮");
+  assert.equal(topL._shadow.querySelector('[data-action="request-workspace-remove"]'), null, "旧宿主无 workspaceRemove 能力时不应显示移除按钮");
   ovLegacy.destroy();
+
+  // 7E. 工作区移除（下拉菜单二次确认、取消不删、默认顺延、移空回到空态；及总览面板移除按钮）
+  workspaceAddEnabled = true;
+  workspaceRemoveEnabled = true;
+  projects = [
+    { id: "demo-app", path: "/workspace/demo-app", tasks: [], isDefault: true },
+    { id: "video-kit", path: "/workspace/video-kit", tasks: [], isDefault: false },
+  ];
+  const docRm = makeWsDoc();
+  const ovRm = mountGeminiBridgeOverlay({ transport: wsTransport, shadowMode: "open" });
+  await new Promise((r) => setTimeout(r, 30));
+  const bottomRm = docRm.querySelector('[data-gemini-bridge-host="bottom"]');
+  const topRm = docRm.querySelector('[data-gemini-bridge-host="top"]');
+  bottomRm._shadow.querySelectorAll(".gb-bar-btn").find((b) => b.textContent.includes("demo-app")).click();
+  topRm._shadow.querySelector(".gb-proj-trigger").click();
+
+  const reqDelBtns = topRm._shadow.querySelectorAll('[data-action="request-workspace-remove"]');
+  assert.equal(reqDelBtns.length, 2, "每个工作区菜单项旁应有移除图标按钮");
+
+  // 点击第一个默认工作区（demo-app）移除图标 -> 弹出确认条但尚未触发真实移除
+  reqDelBtns[0].click();
+  assert.equal(removeCalls.length, 0, "首次点击移除按钮必须二次确认，不能直接删除");
+  const confirmOk = topRm._shadow.querySelector('[data-action="confirm-workspace-remove"]');
+  const confirmCancel = topRm._shadow.querySelector('[data-action="cancel-workspace-remove"]');
+  assert.ok(confirmOk && confirmCancel, "进入确认态应显示「确认移除」和「取消」按钮");
+
+  // 点取消 -> 恢复原列表且未调用 removeWorkspace
+  confirmCancel.click();
+  assert.equal(topRm._shadow.querySelector('[data-action="confirm-workspace-remove"]'), null);
+  assert.equal(removeCalls.length, 0);
+
+  // 再次点 demo-app 移除并确认 -> 成功移除且默认/当前工作区顺延到 video-kit
+  topRm._shadow
+    .querySelectorAll('[data-action="request-workspace-remove"]')
+    .find((b) => b.getAttribute("data-project-id") === "demo-app")
+    .click();
+  topRm._shadow
+    .querySelectorAll('[data-action="confirm-workspace-remove"]')
+    .find((b) => b.getAttribute("data-project-id") === "demo-app")
+    .click();
+  await new Promise((r) => setTimeout(r, 40));
+  assert.deepEqual(removeCalls, ["demo-app"]);
+  assert.equal(projects.length, 1);
+  assert.equal(projects[0].id, "video-kit");
+  assert.equal(projects[0].isDefault, true, "移除原默认工作区后应自动将顺延工作区设为默认");
+  assert.ok(topRm._shadow.querySelector(".gb-proj-trigger")?.textContent.includes("video-kit"), "移除当前选中工作区后应切换到顺延工作区");
+
+  // 总览面板（桌面伴侣/扩展侧栏）移除按钮与二次确认交互验证
+  const ovDoc = makeDoc();
+  globalThis.document = ovDoc;
+  const ovContainer = ovDoc.createElement("div");
+  const ovDash = await wsTransport.getDashboard();
+  let ovState = {
+    transportError: null,
+    dashboard: ovDash,
+    selectedConnectionId: "conn_ws",
+    removingProjectConfirmId: null,
+    removingProjectId: null,
+  };
+  let ovConfirmedId = null;
+  const ovHandlers = {
+    onOpenProjectPermissions() {},
+    onRequestRemoveProject(pid) {
+      ovState.removingProjectConfirmId = pid;
+      renderOverviewPanel(ovContainer, ovState, ovHandlers);
+    },
+    onCancelRemoveProject() {
+      ovState.removingProjectConfirmId = null;
+      renderOverviewPanel(ovContainer, ovState, ovHandlers);
+    },
+    onConfirmRemoveProject(pid) {
+      ovConfirmedId = pid;
+    },
+  };
+  renderOverviewPanel(ovContainer, ovState, ovHandlers);
+  const ovRemoveBtn = ovContainer
+    .querySelectorAll('[data-action="remove-workspace"]')
+    .find((b) => b.getAttribute("data-project-id") === "video-kit");
+  assert.ok(ovRemoveBtn, "总览项目卡应显示移除按钮");
+  ovRemoveBtn.click();
+  assert.ok(ovContainer.textContent.includes("不删本地目录"), "总览确认态应明确提示不会删除本地目录");
+  ovContainer
+    .querySelectorAll('[data-action="confirm-remove-workspace"]')
+    .find((b) => b.getAttribute("data-project-id") === "video-kit")
+    .click();
+  assert.equal(ovConfirmedId, "video-kit");
+  ovRm.destroy();
 }
 
 // 8. 灵动岛「激活工具」一键挂载 MCP 连接测试（菜单分区识名 / 保留已输入文字 / 防重复 / 自动识名 / 多候选弹窗 / 失败撤回 / 设置保存）
@@ -2962,4 +3074,4 @@ function makeDoc(...cards) {
   assert.ok(!sideCard.textContent.includes("approved"), "侧边栏活动列表不应泄露英文 approved");
 }
 
-console.log("[test_frontend] ALL PASSED (consent flat/nested/hijacked/gem-banner + strict policy summary + manifests + live overlay glow + command split button + stopCall + approvalId binding + compact home island + bidirectional shuttle & reload handoff + workspaceAdd 0/1/many & legacy fallback + connector one-click activation + auto-consent always-allow & path reveal + owner_notes + session_modes + repo_update + activation_persistence + approved_status_meta)");
+console.log("[test_frontend] ALL PASSED (consent flat/nested/hijacked/gem-banner + strict policy summary + manifests + live overlay glow + command split button + stopCall + approvalId binding + compact home island + bidirectional shuttle & reload handoff + workspaceAdd/remove 0/1/many & overview & legacy fallback + connector one-click activation + auto-consent always-allow & path reveal + owner_notes + session_modes + repo_update + activation_persistence + approved_status_meta)");
