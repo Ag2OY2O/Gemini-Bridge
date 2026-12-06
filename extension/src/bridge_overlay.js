@@ -25,6 +25,7 @@ const TRI_OPTIONS = [
 
 const STATUS_META = {
   pending: { label: "待确认", tone: "cobalt" },
+  approved: { label: "已批准", tone: "ok" },
   running: { label: "执行中", tone: "cobalt" },
   succeeded: { label: "已完成", tone: "ok" },
   failed: { label: "失败", tone: "danger" },

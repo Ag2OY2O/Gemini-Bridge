@@ -238,6 +238,7 @@ export function isHighRiskItem(item) {
 
 const APPROVAL_STATUS_META = {
   pending: { label: "等待确认", tone: "ask" },
+  approved: { label: "已批准", tone: "allow" },
   running: { label: "正在执行…", tone: "running" },
   succeeded: { label: "已执行", tone: "allow" },
   failed: { label: "执行失败", tone: "deny" },

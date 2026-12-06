@@ -15,6 +15,7 @@ import {
   formatAction,
   formatInstallCommand,
   isWindowsPlatform,
+  renderActivityPanel,
   renderOwnerNotesSection,
   sampleProjectPath,
 } from "./src/renderers.js";
@@ -2857,4 +2858,108 @@ function makeDoc(...cards) {
   }
 }
 
-console.log("[test_frontend] ALL PASSED (consent flat/nested/hijacked/gem-banner + strict policy summary + manifests + live overlay glow + command split button + stopCall + approvalId binding + compact home island + bidirectional shuttle & reload handoff + workspaceAdd 0/1/many & legacy fallback + connector one-click activation + auto-consent always-allow & path reveal + owner_notes + session_modes + repo_update + activation_persistence)");
+// ============================================================
+// 14. 审批通过（approved）状态在灵动岛记录抽屉与侧边栏活动列表的中文映射
+// ============================================================
+{
+  const approvedItem = {
+    id: "act_approved_1",
+    approvalId: "appr_1",
+    action: "run_command",
+    status: "approved",
+    projectId: "demo",
+    connectionId: "conn_1",
+    summary: "已批准（仅本次）。",
+    createdAt: new Date().toISOString(),
+  };
+
+  // 14A. 灵动岛「记录」抽屉：approved 应渲染为「已批准」且 data-tone="ok"，不回退英文
+  const composer = new MockElement("div", { "data-gemini-bridge-composer": "1" });
+  composer._rect = { left: 260, top: 640, width: 760, height: 96, right: 1020, bottom: 736 };
+  const doc = makeDoc(composer);
+  globalThis.document = doc;
+  globalThis.location = { origin: "https://gemini.google.com", pathname: "/app/chat-approved" };
+  globalThis.window = {
+    innerWidth: 1280,
+    innerHeight: 800,
+    location: globalThis.location,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  const ov = mountGeminiBridgeOverlay({
+    transport: {
+      mode: "extension",
+      browserKind: "firefox",
+      getDashboard: async () => ({
+        service: { state: "ready", version: "0.1.4", port: 47645 },
+        enforcement: "active",
+        capabilities: { command: true, workspaceAdd: true, pathReveal: true },
+        connections: [{ id: "conn_1", label: "Gemini Web" }],
+        projects: [{ id: "demo", path: "/tmp/demo", isDefault: true, tasks: [] }],
+        plugins: [],
+        policies: [],
+        pendingCount: 0,
+        activeCalls: [],
+        lastToolCall: null,
+        ownerNotes: [],
+      }),
+      listApprovals: async () => ({ items: [] }),
+      listActivity: async () => ({ items: [approvedItem], nextCursor: null }),
+    },
+    theme: "dark",
+    shadowMode: "open",
+  });
+
+  try {
+    await new Promise((r) => setTimeout(r, 35));
+    const bottomShadow = doc.querySelector('[data-gemini-bridge-host="bottom"]')?. _shadow;
+    const topShadow = doc.querySelector('[data-gemini-bridge-host="top"]')?. _shadow;
+    assert.ok(bottomShadow && topShadow, "应成功挂载灵动岛顶/底 Shadow DOM");
+
+    const settingsBtn = bottomShadow.querySelector('[data-action="open-settings"]');
+    assert.ok(settingsBtn, "底部条应包含设置入口按钮");
+    settingsBtn.click();
+    await new Promise((r) => setTimeout(r, 25));
+
+    const recordsBtn = topShadow.querySelector('[data-action="open-records-drawer"]');
+    assert.ok(recordsBtn, "抽屉标题栏应包含「查看最近记录」切换按钮");
+    recordsBtn.click();
+    await new Promise((r) => setTimeout(r, 35));
+
+    const row = topShadow.querySelector(".gb-list-row");
+    assert.ok(row, "灵动岛记录抽屉应渲染出活动记录行");
+    const chip = row.querySelector(".gb-chip");
+    assert.equal(chip?.textContent, "已批准", "灵动岛记录抽屉应将 approved 映射为「已批准」");
+    assert.equal(chip?.getAttribute("data-tone"), "ok", "approved 状态芯片应使用 ok 色调");
+    assert.ok(!row.textContent.includes("approved"), "灵动岛记录抽屉不应泄露英文 approved");
+  } finally {
+    ov.destroy();
+  }
+
+  // 14B. 侧边栏活动列表 renderActivityPanel：approved 应渲染为「已批准」且 data-tone="allow"
+  const sideDoc = makeDoc();
+  globalThis.document = sideDoc;
+  const sideContainer = new MockElement("div");
+  renderActivityPanel(
+    sideContainer,
+    {
+      transportError: null,
+      activityUnsupported: false,
+      activityError: null,
+      activities: [approvedItem],
+      expandedActivityIds: new Set(),
+      activityNextCursor: null,
+      loadingMoreActivity: false,
+    },
+    {}
+  );
+  const sideCard = sideContainer.querySelector(".activity-item");
+  assert.ok(sideCard, "侧边栏活动列表应渲染出活动卡片");
+  const sideTag = sideCard.querySelector(".tag");
+  assert.equal(sideTag?.textContent, "已批准", "侧边栏活动列表应将 approved 映射为「已批准」");
+  assert.equal(sideTag?.getAttribute("data-tone"), "allow", "侧边栏 approved 标签应使用 allow 色调");
+  assert.ok(!sideCard.textContent.includes("approved"), "侧边栏活动列表不应泄露英文 approved");
+}
+
+console.log("[test_frontend] ALL PASSED (consent flat/nested/hijacked/gem-banner + strict policy summary + manifests + live overlay glow + command split button + stopCall + approvalId binding + compact home island + bidirectional shuttle & reload handoff + workspaceAdd 0/1/many & legacy fallback + connector one-click activation + auto-consent always-allow & path reveal + owner_notes + session_modes + repo_update + activation_persistence + approved_status_meta)");

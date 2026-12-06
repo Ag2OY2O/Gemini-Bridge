@@ -193,18 +193,29 @@
 
 ### 2.9 会话凭证与手动发送
 
-宿主声明 `capabilities.sessionTickets` 后，扩展在用户点「激活」或「填入凭证」时调用本机 `session.ticket(cid, path, draftToken?)`。同一连接与聊天路径重复领取会返回同一 UUID。新聊天暂用独立的 `draft:<uuid>`，有正式路径后可用首次用户消息中的原票认领。扩展将票追加到草稿，由用户检查并发送。
+宿主声明 `capabilities.sessionTickets` 后，扩展在用户点「激活」或「填入凭证」时调用本机 `session.ticket(cid, path, draftToken?)`。响应字段 `sessionToken` 返回该连接和聊天的凭证，重复领取会得到原值。新凭证采用 `GB-XXXX-XXXX-XXXX` 短码，每个 `X` 是一位大写十六进制字符；已登记的 UUIDv4 凭证继续有效。新聊天先用独立的 `draft:<uuid>` 登记，取得正式聊天路径后，用首条用户消息里的原凭证认领。
 
-首次登记后，该连接的每次 MCP 工具调用都须在参数中提供 `session_token`。缺少或无效时调用立即结束，用户补发后由模型重新调用。凭证绑定到已认证连接，尚未登记会话的独立客户端可沿用原调用格式。
+点「激活」时，扩展把连接器、会话编号和原正文排成多行草稿，由用户检查后亲自发送。以下首行代表选中的连接器：
 
-宿主声明 `capabilities.sessionModes` 后，`dashboard.get` 会返回当前连接已登记的 `chatSessions`（`[{ cid, path, mode, revision }]`，不含 `session_token`），本机界面可通过 `session.mode`（`{ "v": 1, "op": "session.mode", "cid", "path", "mode" }`）为指定会话设置收紧模式：
+```text
+@Gemini Bridge
+会话编号：GB-4F8A-9C2E-1B7D
+
+请查看本机项目。
+```
+
+单独点「填入凭证」时，扩展将编号另起一行追加到已有草稿。扩展也能识别旧消息抬头 `[Gemini Bridge · session_token=<凭证>]`。
+
+连接首次登记会话后，每次 MCP 工具调用（含审批查询和取消）都须将编号原样传入 `session_id`。后端兼容旧参数 `session_token`；两者同时提供时优先使用 `session_id`。凭证须属于当前已认证连接。缺少或无效时，本次工具不执行，用户可点「填入凭证」并发送，再由模型重试。尚未登记任何会话的连接仍可省略凭证。
+
+宿主声明 `capabilities.sessionModes` 后，`dashboard.get` 会返回当前连接已登记的 `chatSessions`（`[{ cid, path, mode, revision }]`，不含凭证），本机界面可通过 `session.mode`（`{ "v": 1, "op": "session.mode", "cid", "path", "mode" }`）为指定会话设置收紧模式：
 - `inherit`（默认）：完全沿用 `(cid, project)` 项目权限；
 - `readonly`：仅放行只读操作（`read`），写/删/推送/命令/电源/非只读插件直接拒绝；
 - `ask`：将项目策略中的非只读 `allow` 降级为 `ask`，保持项目明确 `deny` 不提权；
 - `disabled`：暂停本会话全部本机工具（仅保留审批查询/取消）。
 修改会话模式会递增会话 `revision`，并自动失效该会话名下待审批请求，不影响同一连接的其他并发会话。
 
-### 2.10 中途插话与智能体汇报
+### 2.10 中途插话与本机脚本回执
 
 支持会话留言的本机助手声明 `capabilities.ownerNoteScopes: true`。向当前聊天插话时，扩展通过 Native Messaging 发送已选连接和当前聊天路径。示例：
 
@@ -217,9 +228,9 @@
 - 同时省略路径和范围的留言归为 `unassigned`，仅在工作台展示。旧库中无法确定目标的待发留言也按此处理。旧前端升级前发送的无目标留言会留在工作台。队列投递有效期为 30 分钟。
 - `notes.enqueue` 还接受 `mode`（`note` / `steer`）和 `from`（默认 `owner`）。入队响应 `data.note` 及总览 `data.ownerNotes[]` 返回 `from`、`cid`、`scope` 和 `sessionPath`。全局及未分配记录的路径为 `null`。前端用连接和路径匹配聊天，识别未分配记录可看 `scope`。工具结果 `_owner_messages[]` 含 `id`、`text`、`mode`、`from`、`scope`、`createdAt`。
 
-绑定聊天实际启动 `run_command` 时，子进程收到环境变量 `GEMINI_BRIDGE_REPLY_ID`。本机 Agent 可以执行 `gemini-bridge reply <回邮号> "汇报内容"`，同一进程环境下可以省略回邮号。在自定义状态目录中使用派单提示给出的 `--state-dir`。有效回邮号绑定到实例、连接和原聊天，24 小时内可回报一次，重复提交返回原回执。回邮固定使用 `note`。无号、无效或过期的回报留在工作台，可用 `--from codex` 署名。
+已绑定聊天的 `run_command` 实际启动子进程时，Bridge 按原命令执行，仅通过环境变量 `GEMINI_BRIDGE_REPLY_ID` 提供回邮号。Bridge 不内置第三方自主 Agent 派单适配器。本机脚本可在继承的环境中执行 `gemini-bridge reply "构建完成"`，也可显式传入回邮号。使用自定义状态目录时，子进程会继承 `GEMINI_BRIDGE_STATE_DIR`。
 
-首个 CLI 适配器支持由字面参数组成的 `codex queue --thread … --message …`，也支持 `--resume`。审批卡显示预期的回邮方式，用户批准后 Bridge 在消息参数内追加回报指令，署名固定为 `codex`。复杂 Shell 命令沿用原文，仅传环境变量；将工作另行派给独立进程的调用方须自行传递回邮号。新适配器在 `agent_cli_adapters.py` 声明命令、消息参数、目标参数和支持的开关，并测试未识别语法的原文降级。
+回邮号绑定到本机实例、连接和原聊天，有效期为 24 小时。首次有效提交生成一条 `note` 留言，有效期内重复提交返回同一条回执。缺失、无效或过期的回邮号会产生一条「未指定会话」留言，仅在工作台展示。
 
 ## 3. 后端核心看图能力与可选插件扩展点
 
