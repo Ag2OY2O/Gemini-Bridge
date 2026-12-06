@@ -47,9 +47,9 @@ def resolve(resolver, cid, action, args):
         paths = [resolver.projects.guard(args["project_path"])]
         detail = json.dumps(args["args"], ensure_ascii=False)
     else:
-        row = resolver.handle(cid, "game", args.get("session_id"))
+        row = resolver.handle(cid, "game", args.get("game_session_id"))
         project, paths = row["project"], [Path(row["target"])]
-        detail = args["session_id"]
+        detail = args["game_session_id"]
     for field in ("screenshot_save_path", "save_path"):
         if args.get(field):
             paths.append(resolver.projects.guard(args[field]))
@@ -60,8 +60,8 @@ def resolve(resolver, cid, action, args):
 def remember_session(engine, cid, action, scope, raw):
     if action in LAUNCH:
         receipt = json.loads(raw[0])
-        if receipt.get("session_id"):
-            engine.remember_handle(receipt["session_id"], "game", cid, scope)
+        if receipt.get("game_session_id"):
+            engine.remember_handle(receipt["game_session_id"], "game", cid, scope)
 
 
 @dataclass(frozen=True)

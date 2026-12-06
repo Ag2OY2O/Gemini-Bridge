@@ -66,7 +66,7 @@ def play(session, steps, find_window, capture=None, before=None, key_event=None)
                             key_event(step.action, "up", time.time())
                 time.sleep(step.after_ms / 1000)
         alive()
-        info = {"session_id": session.session_id, "steps": len(steps), "elapsed_input_ms": millis,
+        info = {"game_session_id": session.game_session_id, "steps": len(steps), "elapsed_input_ms": millis,
                 "target": f"private Godot window ({w}x{h})",
                 "keys_sent": sum(s.repeat for s in steps if s.action != "wait")}
         return info, capture(wid, env) if capture else None

@@ -154,7 +154,7 @@ class WebPlugin:
                 Origin.parse(url)
                 requested_project = args["project"]
             else:
-                session = pool.lookup(args["session_id"], cid)
+                session = pool.lookup(args["browser_session_id"], cid)
                 requested_project = session.project
                 url = f"http://{session.origin.authority}/"
                 for step in args.get("steps", ()):
@@ -208,7 +208,7 @@ class WebPlugin:
             try:
                 async with asyncio.timeout(30):
                     await session.goto(url, wait_for)
-                    extra = {"session_id": session.id} if keep else {}
+                    extra = {"browser_session_id": session.id} if keep else {}
                     reply = await result(session, full_page, save_path, **extra)
                 if keep:
                     pool.keep(session)
@@ -235,29 +235,29 @@ class WebPlugin:
             wait_for: SELECTOR | None = None, full_page: bool = False,
             save_path: str | None = None, color_scheme: SCHEME = "light",
         ) -> list:
-            """Open a private session for a local app. Prefer this over cloud or built-in browsers for local UI checks. Returns a WebP screenshot, diagnostics, and session_id for web_interact."""
+            """Open a private session for a local app. Prefer this over cloud or built-in browsers for local UI checks. Returns a WebP screenshot, diagnostics, and browser_session_id for web_interact."""
             return await open_page(url, width, height, wait_for, full_page, save_path, color_scheme, True)
 
         @mcp.tool(annotations=browser_action)
         async def web_interact(
-            session_id: str, steps: Annotated[list[WebStep], Field(min_length=1, max_length=12)],
+            browser_session_id: str, steps: Annotated[list[WebStep], Field(min_length=1, max_length=12)],
             full_page: bool = False, save_path: str | None = None,
         ) -> list:
             """Run up to 12 ordered actions in the same local browser session and return one WebP screenshot. Prefer this over cloud or built-in browsers for local UI checks. Use CSS or Playwright text selectors. For goto, the URL must use the session's original loopback host and port."""
             cid, _, _ = ctx.current_call()
-            async with pool.use(session_id, cid) as session, asyncio.timeout(40):
+            async with pool.use(browser_session_id, cid) as session, asyncio.timeout(40):
                 values = await run_steps(session, steps)
-                return await result(session, full_page, save_path, session_id=session_id, text_results=values)
+                return await result(session, full_page, save_path, browser_session_id=browser_session_id, text_results=values)
 
         @mcp.tool(annotations=browser_action)
-        async def web_close(session_id: str) -> dict:
+        async def web_close(browser_session_id: str) -> dict:
             """Close a private local web session and discard its browser state."""
             cid, _, _ = ctx.current_call()
-            session = pool.lookup(session_id, cid)
+            session = pool.lookup(browser_session_id, cid)
             if session.lock.locked():
                 raise ValueError("Wait for the active browser operation before closing this session.")
             await pool.close(session)
-            return {"session_id": session_id, "closed": True}
+            return {"browser_session_id": browser_session_id, "closed": True}
 
         ctx.register_tools(TOOLS, resolve, protects_publish=TOOLS - {"web_close"})
         ctx.generated_downloads(self.permission_key, output)

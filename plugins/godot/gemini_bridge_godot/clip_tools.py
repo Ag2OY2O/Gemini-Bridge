@@ -82,14 +82,14 @@ def record(session, find_window, steps, seconds, fps, style):
 
 def add_clip(mcp, runner, find_window, publish):
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False,destructiveHint=False,openWorldHint=False))
-    async def capture_clip(session_id: str, seconds: Annotated[float,Field(ge=2,le=4)]=3,
+    async def capture_clip(game_session_id: str, seconds: Annotated[float,Field(ge=2,le=4)]=3,
                            fps: Annotated[int,Field(ge=8,le=30)]=20,
                            output: Literal["both","webp","sheet"]="both",
                            steps: Annotated[list[GameStep],Field(max_length=32)]=[]) -> list:
         """Record 2–4s of a private Gemini Bridge Godot session (never the desktop). Optional player steps begin after the first captured frame. Returns a timed animated WebP and/or a labelled contact sheet sampled about every 150 ms, plus download links and measured frame times."""
-        session = runner.get(session_id)
+        session = runner.get(game_session_id)
         if session is None or not session.runtime.private_display:
-            raise ValueError("Use a live run_godot interactive=true, keep_running=true session_id.")
+            raise ValueError("Use a live run_godot interactive=true, keep_running=true game_session_id.")
         info, media = await asyncio.to_thread(record,session,find_window,steps,seconds,fps,output)
         for fmt,data in media.items():
             info["animation" if fmt=="webp" else "contact_sheet"] = await asyncio.to_thread(publish,data,fmt)

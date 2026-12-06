@@ -75,7 +75,7 @@ class RuntimeInspector:
 def add_runtime_tool(mcp, runner):
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False))
     async def godot_runtime(
-        session_id: str,
+        game_session_id: str,
         action: Literal["tree", "node", "metrics"] = "tree",
         node_path: Annotated[str, Field(max_length=768)] = "/root",
         depth: Annotated[int, Field(ge=0, le=6)] = 2,
@@ -83,9 +83,9 @@ def add_runtime_tool(mcp, runner):
         properties: Annotated[list[Annotated[str, Field(min_length=1, max_length=96)]], Field(max_length=12)] = [],
     ) -> dict:
         """Inspect a live Godot game started with run_godot(inspect_runtime=true, keep_running=true). GoPeak-derived read-only tree (absolute /root paths), node properties, or engine perf counters. Use node without properties to list names; then request specific properties. Also works with paused in-game menus and headless sessions. No editor, arbitrary method calls, property writes, or attachment to other processes."""
-        session = runner.get(session_id)
+        session = runner.get(game_session_id)
         if not session:
-            raise ValueError("Unknown Godot session_id.")
+            raise ValueError("Unknown Godot game_session_id.")
         inspector = session.runtime_inspector
         if inspector is None:
             raise ValueError("Start a new session using inspect_runtime=true and keep_running=true.")
@@ -98,4 +98,4 @@ def add_runtime_tool(mcp, runner):
         params = {"path": node_path, "depth": depth, "max_nodes": max_nodes,
                   "properties": list(dict.fromkeys(properties))}
         result = await asyncio.to_thread(inspector.query, session.proc, cmd, params)
-        return {"session_id": session_id, **result}
+        return {"game_session_id": game_session_id, **result}

@@ -303,16 +303,16 @@ async def smoke(folder, mode, record):
                     assert native("dashboard.get")["policies"][0]["policy"]["plugins"] == {"godot": "allow"}
                     # The approval result carries the original text/image blocks after the receipt.
                     result = await alice.call_tool("approval_status", {"id": asked["id"]})
-                    session_id = json.loads(result.content[1].text)["session_id"]
+                    game_session_id = json.loads(result.content[1].text)["game_session_id"]
                     try:
-                        await call("godot_runtime", session_id=session_id, via=bob, deny=True)
-                        assert (await call("godot_runtime", session_id=session_id, action="metrics"))["data"]["nodes"] > 0
+                        await call("godot_runtime", game_session_id=game_session_id, via=bob, deny=True)
+                        assert (await call("godot_runtime", game_session_id=game_session_id, action="metrics"))["data"]["nodes"] > 0
                         if record:
-                            clip = await call("capture_clip", session_id=session_id, seconds=2, fps=12)
+                            clip = await call("capture_clip", game_session_id=game_session_id, seconds=2, fps=12)
                             assert clip["frames"] >= 18
                             assert http.get(clip["animation"]["download_url"]).status_code == 200
                     finally:
-                        await call("stop_godot", session_id=session_id)
+                        await call("stop_godot", game_session_id=game_session_id)
             revision = native("dashboard.get")["policies"][0]["revision"]
             native("policy.save", projectId="demo", policy=dict(policy, command="allow"), revision=revision)
             await verify_command_cancellation(base, project, tokens, native)

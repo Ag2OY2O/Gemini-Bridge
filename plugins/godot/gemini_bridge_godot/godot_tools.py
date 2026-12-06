@@ -99,7 +99,7 @@ def _terminate_process(proc: subprocess.Popen) -> None:
 
 @dataclass
 class GodotSession:
-    session_id: str
+    game_session_id: str
     project_path: str
     command: list[str]
     proc: subprocess.Popen
@@ -154,7 +154,7 @@ class GodotSession:
             out = _tail_text(self.stdout_chunks, tail_chars)
             err = _tail_text(self.stderr_chunks, tail_chars)
         return {
-            "session_id": self.session_id,
+            "game_session_id": self.game_session_id,
             "pid": self.proc.pid,
             "project_path": self.project_path,
             "running": code is None,
@@ -217,9 +217,9 @@ class GodotRunner:
             threading.Thread(target=watch, daemon=True).start()
         return session
 
-    def get(self, session_id: str) -> GodotSession | None:
+    def get(self, game_session_id: str) -> GodotSession | None:
         with self._lock:
-            return self._sessions.get(session_id)
+            return self._sessions.get(game_session_id)
 
     def latest_running(self) -> GodotSession | None:
         with self._lock:
@@ -396,7 +396,7 @@ def add_godot_tools(
         locale: Annotated[str | None, Field(pattern=r"^[a-z]{2}_[A-Z]{2}$")] = None,
         inspect_runtime: bool = False,
     ) -> list:
-        """Run Godot with disposable user data/settings. For player keys use interactive=true, keep_running=true to open a private virtual window. Add inspect_runtime=true (requires keep_running=true) to query its live tree, node properties and metrics with godot_runtime. Kept sessions expire after 15 minutes or when stopped."""
+        """Run Godot with disposable user data/settings. Use the returned game_session_id for follow-up tools. For player keys use interactive=true, keep_running=true to open a private virtual window. Add inspect_runtime=true (requires keep_running=true) to query its live tree, node properties and metrics with godot_runtime. Kept sessions expire after 15 minutes or when stopped."""
         project_dir = get_path(project_path)
         if not project_dir.is_dir():
             raise FileNotFoundError(f"Project directory does not exist: {project_dir}")
@@ -516,23 +516,23 @@ def add_godot_tools(
 
     @mcp.tool(annotations=read_only)
     async def get_godot_logs(
-        session_id: str,
+        game_session_id: str,
         tail_chars: Annotated[int, Field(ge=200, le=64000)] = 16000,
     ) -> dict:
         """Read status and recent stdout/stderr logs for a Godot run started with keep_running=true."""
-        session = runner.get(session_id)
+        session = runner.get(game_session_id)
         if not session:
-            raise KeyError(f"Unknown Godot session_id: {session_id}")
+            raise KeyError(f"Unknown Godot game_session_id: {game_session_id}")
         if session.proc.poll() is not None:
             await asyncio.to_thread(session.join_readers, 0.5)
         return session.snapshot(tail_chars=tail_chars)
 
     @mcp.tool(annotations=mutating)
-    async def stop_godot(session_id: str) -> dict:
+    async def stop_godot(game_session_id: str) -> dict:
         """Terminate a running Godot session started with keep_running=true and return its final logs."""
-        session = runner.get(session_id)
+        session = runner.get(game_session_id)
         if not session:
-            raise KeyError(f"Unknown Godot session_id: {session_id}")
+            raise KeyError(f"Unknown Godot game_session_id: {game_session_id}")
         await asyncio.to_thread(_terminate_process, session.proc)
         await asyncio.to_thread(session.cleaned.wait, 3)
         await asyncio.to_thread(session.join_readers, 1.0)
@@ -540,13 +540,13 @@ def add_godot_tools(
 
     @mcp.tool(annotations=mutating)
     async def capture_screenshot(
-        session_id: str,
+        game_session_id: str,
         format: Literal["webp", "jpeg", "png"] = "webp",
         save_path: str | None = None,
         overwrite: bool = False,
     ) -> list:
         """Capture a live private Godot session by its ID."""
-        session = runner.get(session_id)
+        session = runner.get(game_session_id)
         if not session or session.proc.poll() is not None or not session.runtime.private_display:
             raise ValueError("Start a live interactive Godot session before capturing it.")
         env = session.runtime.env
@@ -554,7 +554,7 @@ def add_godot_tools(
         if not found:
             raise RuntimeError("The private game has no visible window.")
         window_id, w, h = found
-        target_desc = f"Godot session {session_id} window {window_id} ({w}x{h})"
+        target_desc = f"Godot session {game_session_id} window {window_id} ({w}x{h})"
         img_bytes = await asyncio.to_thread(_capture_window_image, window_id, env, format)
         explicit_path = get_path(save_path) if save_path is not None else None
         saved_to = await asyncio.to_thread(save_screenshot, img_bytes, explicit_path, overwrite, format)
@@ -573,12 +573,12 @@ def add_godot_tools(
         return [json.dumps(meta, ensure_ascii=False), Image(data=img_bytes, format=format)]
 
     @mcp.tool(annotations=mutating)
-    async def godot_input(session_id: str, steps: Annotated[list[GameStep], Field(min_length=1, max_length=32)],
+    async def godot_input(game_session_id: str, steps: Annotated[list[GameStep], Field(min_length=1, max_length=32)],
                           screenshot: bool = True, format: Literal["webp", "jpeg", "png"] = "webp") -> list:
         """Play a bounded sequence in this live private game only. Arrows move/navigate, menu=Escape, confirm=Z, cancel=X. hold_ms and after_ms control timing; wait uses only after_ms. Returns a screenshot and one-time download URL by default. Start with run_godot(interactive=true,keep_running=true)."""
-        session = runner.get(session_id)
+        session = runner.get(game_session_id)
         if session is None:
-            raise ValueError("Unknown Godot session_id.")
+            raise ValueError("Unknown Godot game_session_id.")
         take = (lambda wid, env: _capture_window_image(wid, env, format)) if screenshot else None
         meta, data = await asyncio.to_thread(play, session, steps, _find_window_for_pid, take)
         if data is None:
@@ -605,23 +605,23 @@ def add_godot_tools(
             raise ValueError("Sequence exceeds the 40 repetitions or 25 seconds input limit.")
         start = await run_godot(project_path=project_path, args=args, interactive=True,
                                 keep_running=True, locale=locale)
-        session_id = json.loads(start[0])["session_id"]
+        game_session_id = json.loads(start[0])["game_session_id"]
         stage_results = []
         images = []
         completed = False
         try:
             for stage in stages:
-                result = await godot_input(session_id=session_id, steps=stage.steps,
+                result = await godot_input(game_session_id=game_session_id, steps=stage.steps,
                                            screenshot=stage.screenshot, format=format)
                 stage_results.append({"label": stage.label, **json.loads(result[0])})
                 images.extend(result[1:])
             completed = True
         finally:
             if not keep_running or not completed:
-                final = await stop_godot(session_id)
+                final = await stop_godot(game_session_id)
             else:
-                final = await get_godot_logs(session_id)
-        return [json.dumps({"session_id": session_id, "stages": stage_results,
+                final = await get_godot_logs(game_session_id)
+        return [json.dumps({"game_session_id": game_session_id, "stages": stage_results,
                             "final": final}, ensure_ascii=False), *images]
 
     def publish_clip_file(data, fmt):

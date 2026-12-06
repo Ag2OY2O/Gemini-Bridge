@@ -18,8 +18,9 @@ project PNG, JPEG, WebP and GIF files.
   application, waits for an optional selector, and returns one WebP image with
   errors and a one-use download link. Omit `project` to use the registered
   default project.
-- `web_open` takes the same arguments and returns a session ID. Use
-  `web_interact(session_id, steps)` to click, fill, press keys, hover, scroll,
+- `web_open` takes the same arguments and returns a `browser_session_id`.
+  This identifies the browser, not the Bridge chat (`session_id`). Use
+  `web_interact(browser_session_id, steps)` to click, fill, press keys, hover, scroll,
   wait, navigate, resize, change color scheme, or read text. For example:
 
   ```json
@@ -33,7 +34,7 @@ project PNG, JPEG, WebP and GIF files.
 
 - The three screenshot tools accept optional `save_path`. Use a fresh project
   path such as `artifacts/preview.webp`; existing files are protected against
-  overwrites. The default is a temporary capture. `web_close(session_id)`
+  overwrites. The default is a temporary capture. `web_close(browser_session_id)`
   closes the browser and discards that session's state.
 
 When an interaction needs approval, the card lists the step count, actions and

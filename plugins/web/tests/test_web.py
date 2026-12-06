@@ -2,6 +2,7 @@
 import asyncio
 import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.metadata import entry_points
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -158,11 +159,15 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.auth.consume_download_ticket(ticket))
 
     async def test_session_ownership_actions_and_write_guard(self):
-        meta = self.capture(await self.tool("web_open", url=self.url + "/app", width=480, height=320))
-        key = meta["session_id"]
+        ticket = self.engine.store.chat_ticket(self.engine.instance, self.cid, "/app/web")["sessionToken"]
+        meta = self.capture(await self.tool("web_open", session_id=ticket, url=self.url + "/app",
+                                            width=480, height=320))
+        key = meta["browser_session_id"]
+        ids = {"session_id": ticket, "browser_session_id": key}
+        self.assertNotIn("session_id", meta)
         self.initial_policy(cid=self.other)
         with self.assertRaises(PermissionError):
-            await self.tool("web_interact", self.other, session_id=key,
+            await self.tool("web_interact", self.other, browser_session_id=key,
                             steps=[{"action":"text","selector":"#result"}])
         steps = [
             {"action":"fill","selector":"#name","text":"Bridge"},
@@ -172,18 +177,39 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             {"action":"text","selector":"#result"},
         ]
         with self.assertRaises(PermissionError):
-            await self.tool("web_interact", session_id=key, steps=steps, save_path="preview.webp")
+            await self.tool("web_interact", **ids, steps=steps, save_path="preview.webp")
         self.assertFalse((self.project / "preview.webp").exists())
         self.initial_policy(write="allow", revision=1)
         with self.assertRaises(PermissionError):
-            await self.tool("web_interact", session_id=key, steps=steps, save_path="../escape.webp")
-        snap = self.capture(await self.tool("web_interact", session_id=key, steps=steps, save_path="preview.webp"))
+            await self.tool("web_interact", **ids, steps=steps, save_path="../escape.webp")
+        snap = self.capture(await self.tool("web_interact", **ids, steps=steps, save_path="preview.webp"))
+        self.assertEqual(snap["browser_session_id"], key)
         self.assertEqual(snap["text_results"][0]["text"], "Hello Bridge")
         self.assertEqual(snap["viewport"], {"width":400,"height":300})
         self.assertTrue((self.project / "preview.webp").is_file())
-        await self.tool("web_close", session_id=key)
         with self.assertRaises(PermissionError):
-            await self.tool("web_close", session_id=key)
+            await self.tool("web_close", browser_session_id=key)
+        await self.tool("web_close", **ids)
+        with self.assertRaises(PermissionError):
+            await self.tool("web_close", **ids)
+
+    @unittest.skipUnless("godot" in entry_points(group="gemini_bridge.plugins").names, "Godot plugin not installed")
+    async def test_plugin_handles_are_distinct_from_chat_ticket_in_catalog(self):
+        self.ctx.load(["godot"])
+        catalog = {tool.name: tool.inputSchema for tool in await self.mcp.list_tools()}
+        groups = {
+            "browser_session_id": ("web_interact", "web_close"),
+            "game_session_id": ("godot_runtime", "godot_input", "capture_screenshot",
+                                "capture_clip", "get_godot_logs", "stop_godot"),
+        }
+        for handle, tools in groups.items():
+            for name in tools:
+                with self.subTest(tool=name):
+                    schema = catalog[name]
+                    self.assertIn(handle, schema["properties"])
+                    self.assertIn(handle, schema["required"])
+                    self.assertIn("session_id", schema["properties"])
+                    self.assertNotIn("session_id", schema["required"])
 
     async def test_redirect_blocks_and_url_validation(self):
         for path in ("/escape", "/external", "/file", "/other-loopback"):
@@ -216,7 +242,7 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_interaction_approval_identifies_steps_without_exposing_fill_input(self):
         opened = self.capture(await self.tool("web_open", url=self.url + "/app", width=400, height=300))
-        session_id = opened["session_id"]
+        browser_session_id = opened["browser_session_id"]
         self.initial_policy(write="allow", web="ask", revision=1)
         cases = (
             ([{"action": "text", "selector": "#result"}], ("共 1 步", '读取文字 "#result"'), None),
@@ -230,7 +256,7 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         )
         for steps, expected, save_path in cases:
             options = {"save_path": save_path} if save_path else {}
-            pending = await self.tool("web_interact", session_id=session_id, steps=steps, **options)
+            pending = await self.tool("web_interact", browser_session_id=browser_session_id, steps=steps, **options)
             request_id = pending.structuredContent["id"]
             card = next(item for item in self.engine.store.approvals()["items"] if item["id"] == request_id)
             for label in expected:
