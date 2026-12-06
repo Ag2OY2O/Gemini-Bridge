@@ -8001,7 +8001,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
             ]),
             el("span", {
               class: "gb-mode-desc",
-              text: "全部本机权限与网页自带确认卡均自动放行，不再询问。",
+              text: "全部本机权限与网页权限确认均自动放行，不再询问。",
             }),
           ]
         );

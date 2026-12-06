@@ -269,8 +269,8 @@ const TRI_OPTIONS = [
 
 const TRI_SHORT = { allow: "允许", ask: "询问", deny: "禁止" };
 
-const RISK_PROMPT_LOCAL = "开启后 Gemini 可以完全自由地控制你的电脑 / 执行命令，不再询问。";
-const RISK_CHECK_TEXT = "我已知悉并清楚可能造成危害";
+const RISK_PROMPT_LOCAL = "开启后 Gemini 将可自由读写本机文件并执行命令，不再询问（网页权限确认仍由页面内灵动岛单独控制）。";
+const RISK_CHECK_TEXT = "我已了解上述风险并自行承担后果";
 
 export function isWindowsPlatform(nav = globalThis.navigator) {
   const plat = String(nav?.userAgentData?.platform || nav?.platform || nav?.userAgent || "");
@@ -1105,7 +1105,7 @@ export function renderPermissionsPanel(container, state, handlers) {
       ]),
       el("span", {
         class: "mode-card-desc",
-        text: "全部本机权限均自动放行，不再询问（网页小卡片跳过开关在页面内 Bridge「设置」里控制）。",
+        text: "全部本机权限均自动放行，不再询问（「自动跳过网页权限确认」在页面内灵动岛「设置」中单独控制）。",
       }),
     ]
   );
