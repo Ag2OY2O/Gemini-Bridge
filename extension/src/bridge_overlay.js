@@ -171,7 +171,13 @@ function actionIconName(action) {
   if (!action) return "terminal";
   if (action === "delete" || action === "delete_file") return "trash";
   if (action === "power" || action === "shutdown_pc" || action === "suspend_pc") return "power";
-  if (action === "write" || action === "write_file" || action === "apply_patch") return "edit";
+  if (
+    action === "write" ||
+    action === "write_file" ||
+    action === "write_project_files" ||
+    action === "apply_patch" ||
+    action === "patch_project_files"
+  ) return "edit";
   return "terminal";
 }
 

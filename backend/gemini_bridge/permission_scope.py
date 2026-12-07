@@ -8,9 +8,10 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
-from .project_edit import Edit, make_edit, read_text, unified
+from .project_edit import Edit, PatchFile, batch_paths, batch_write_data, make_edit, plan_patches, read_text, unified
 from .project_registry import git
 
+BATCH_EDIT_TOOLS = {"patch_project_files", "write_project_files"}
 PROJECT_TOOLS = {
     "file_access_scope",
     "read_lines",
@@ -20,7 +21,7 @@ PROJECT_TOOLS = {
     "inspect_audio",
     "delete_file",
     "run_task",
-}
+} | BATCH_EDIT_TOOLS
 FILES = {
     "list_directory": "read",
     "read_file": "read",
@@ -67,7 +68,7 @@ class Scope:
 def file_stamp(path):
     try:
         s = path.stat()
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return None
     return [s.st_dev, s.st_ino, s.st_mode, s.st_size, s.st_mtime_ns, s.st_ctime_ns]
 
@@ -90,9 +91,33 @@ def tree_stamp(folder):
     return h.hexdigest()
 
 
+def batch_edit_diff(action, args, paths, signature):
+    names = [item["path"] for item in args["files"]]
+    parts = ["文件列表：" + "、".join(names) + "\n"]
+    if action == "patch_project_files":
+        files = [PatchFile(**item) for item in args["files"]]
+        for plan, name in zip(plan_patches(paths, files, args["dry_run"]), names):
+            parts.append(unified(plan.before, plan.after, name))
+    else:
+        for path, item, (_, stamp) in zip(paths, args["files"], signature):
+            try:
+                batch_write_data(item["content"])
+                if stamp is not None and not item["overwrite"]:
+                    raise ValueError("Set overwrite=true to replace this file.")
+                before = read_text(path)[1] if stamp is not None else ""
+                parts.append(unified(before, item["content"], item["path"]))
+            except (OSError, ValueError) as exc:
+                parts.append(f"{item['path']}: {exc}\n")
+    diff = "".join(parts)
+    marker = "\n…（差异已截断）"
+    return diff if len(diff) <= 4800 else diff[:4800 - len(marker)] + marker
+
+
 def preview(action, args, scope):
     paths = [Path(p) for p in scope.targets]
     signature = [[str(p), file_stamp(p)] for p in paths]
+    if action in BATCH_EDIT_TOOLS:
+        return signature, batch_edit_diff(action, args, paths, signature)
     for p, entry in zip(paths, signature):
         if p.is_dir() and action not in POWER and action != "run_command":
             entry.append(tree_stamp(p))
@@ -256,18 +281,24 @@ class Resolver:
             project, spec, checkout = self.projects.select(
                 a.get("project"), a.get("worktree"), checkouts=checkouts
             )
-            if action == "read_project_files":
-                values = [f["path"] for f in a["files"]]
+            if action in BATCH_EDIT_TOOLS:
+                paths = batch_paths(self.projects, checkout, (item["path"] for item in a["files"]))
+            elif action == "read_project_files":
+                paths = [self.projects.path(checkout, item["path"]) for item in a["files"]]
             else:
-                values = [a.get("path", a.get("under", "."))]
-            paths = [self.projects.path(checkout, v) for v in values]
+                paths = [self.projects.path(checkout, a.get("path", a.get("under", ".")))]
             if action == "run_task":
                 if a["task"] not in spec["tasks"]:
                     raise PermissionError("Unregistered project task.")
                 rights = ("task:" + a["task"],)
                 detail = " ".join(spec["tasks"][a["task"]]["argv"])
-            elif action == "apply_patch":
+            elif action in ("apply_patch", "patch_project_files"):
                 rights = ("read",) if a["dry_run"] else ("read", "write")
+                if action == "patch_project_files":
+                    detail = f"批量修改 {len(paths)} 个文件"
+            elif action == "write_project_files":
+                rights = ("write",)
+                detail = f"批量写入 {len(paths)} 个文件"
             elif action == "delete_file":
                 rights = ("read",) if a["mode"] == "preview" else ("delete",)
                 detail = a["mode"]

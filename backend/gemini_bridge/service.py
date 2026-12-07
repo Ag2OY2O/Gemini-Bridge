@@ -42,6 +42,7 @@ SERVER_INSTRUCTIONS = (
     "instruction files, and available tasks. "
     "Use `search_files`, `list_directory`, `read_lines`, `read_project_files`, and `read_file` to read local code; "
     "prefer `apply_patch` for targeted edits or `write_file` to create/replace files; "
+    "for multiple files, prefer `patch_project_files` or `write_project_files` to reduce tool calls (多文件改动优先批量处理); "
     "use `git_read` / `git_exec` for local Git repositories; and use `run_command` / `run_task` for local commands. "
     "If a call returns `status=\"pending\"`, ask the user to confirm in the local Gemini Bridge approval card. "
     "After the user confirms, check `approval_status` with the returned request ID. "

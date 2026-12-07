@@ -479,6 +479,8 @@ function makeDoc(...cards) {
   assert.equal(formatAction("run_command"), "运行命令行");
   assert.equal(formatAction("command_status"), "查看命令日志与状态");
   assert.equal(formatAction("stop_command"), "停止运行中的命令");
+  assert.equal(formatAction("write_project_files"), "批量写入项目文件");
+  assert.equal(formatAction("patch_project_files"), "批量修改项目文件（补丁）");
 
   // 2G. 命令行权限摘要校验（默认 ask=审批，同类放行=自定义提示，command=allow=高权限自定义）
   const cmdApprove = describePolicySummary(
