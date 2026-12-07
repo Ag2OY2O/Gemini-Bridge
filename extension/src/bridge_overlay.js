@@ -6881,11 +6881,16 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   }
 
   function scheduleTrack(durationMs = 320, rescanFirst = false) {
+    if (destroyed || document.hidden) return;
     if (rescanFirst) syncAnchors(true);
     const endAt = performance.now() + durationMs;
     if (endAt > trackUntil) trackUntil = endAt;
     if (trackRaf) return;
     const tick = () => {
+      if (destroyed || document.hidden) {
+        trackRaf = 0;
+        return;
+      }
       syncAnchors(false);
       if (performance.now() < trackUntil) {
         trackRaf = requestAnimationFrame(tick);
@@ -10069,6 +10074,8 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     return btn;
   }
 
+  const revealScanCache = new WeakMap();
+
   function scanRevealablePaths() {
     if (!canRevealPath()) {
       clearRevealablePathButtons();
@@ -10076,6 +10083,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     }
     const projects = state.dashboard?.projects ?? [];
     const hasWorkspace = projects.length > 0;
+    const projectsKey = projects.map((p) => `${p?.id || ""}:${p?.path || ""}`).join("|");
     const blockParentDirs = new Map();
     const codes = document.querySelectorAll("code");
     for (const codeEl of codes) {
@@ -10086,6 +10094,17 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         existingNext &&
         existingNext.nodeType === 1 &&
         existingNext.getAttribute?.("data-gb-path-reveal") === "1";
+      const rawText = codeEl.textContent || "";
+
+      const cached = revealScanCache.get(codeEl);
+      if (cached && cached.projectsKey === projectsKey && cached.rawText === rawText && cached.hasBtn === hasBtn) {
+        if (cached.insideExcluded) continue;
+        const curParentDir = cached.blockEl ? blockParentDirs.get(cached.blockEl) || "" : "";
+        if (cached.parentDir === curParentDir) {
+          if (cached.blockEl && cached.nextDir) blockParentDirs.set(cached.blockEl, cached.nextDir);
+          continue;
+        }
+      }
 
       const insideModelReply = isCodeInModelReply(codeEl);
       const insideExcluded =
@@ -10099,18 +10118,26 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         ? null
         : codeEl.closest?.("li, p, td, th, blockquote, h1, h2, h3, h4, h5, h6") || codeEl.parentElement;
       const parentDir = blockEl ? blockParentDirs.get(blockEl) || "" : "";
-      const rawText = codeEl.textContent || "";
       const resolvedPath = insideExcluded
         ? null
         : extractRevealableLocalPath(rawText, { projects, hasWorkspace, parentDir });
 
       if (!resolvedPath) {
         if (hasBtn) existingNext.remove();
+        revealScanCache.set(codeEl, {
+          projectsKey,
+          rawText,
+          insideExcluded,
+          blockEl,
+          parentDir,
+          nextDir: "",
+          hasBtn: false,
+        });
         continue;
       }
-      if (blockEl) {
-        const nextDir = extractRevealParentDir(resolvedPath);
-        if (nextDir) blockParentDirs.set(blockEl, nextDir);
+      const nextDir = blockEl ? extractRevealParentDir(resolvedPath) || "" : "";
+      if (blockEl && nextDir) {
+        blockParentDirs.set(blockEl, nextDir);
       }
       if (hasBtn) {
         if (existingNext.getAttribute("data-gb-path") !== resolvedPath) {
@@ -10118,10 +10145,28 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           existingNext.setAttribute("title", `在文件管理器中显示：${resolvedPath}`);
           existingNext.setAttribute("aria-label", `在文件管理器中显示 ${resolvedPath}`);
         }
+        revealScanCache.set(codeEl, {
+          projectsKey,
+          rawText,
+          insideExcluded: false,
+          blockEl,
+          parentDir,
+          nextDir,
+          hasBtn: true,
+        });
         continue;
       }
       const btn = createPathRevealButton(resolvedPath);
       codeEl.parentElement.insertBefore(btn, codeEl.nextSibling);
+      revealScanCache.set(codeEl, {
+        projectsKey,
+        rawText,
+        insideExcluded: false,
+        blockEl,
+        parentDir,
+        nextDir,
+        hasBtn: true,
+      });
     }
   }
 
@@ -10363,17 +10408,52 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   document.addEventListener("transitionend", onTransitionEnd, true);
   document.addEventListener("click", onPageClick, true);
 
-  routeWatchTimer = setInterval(() => {
+  let pendingVisibleRescan = false;
+  let mutateTimer = null;
+
+  const onVisibilityChange = () => {
     if (destroyed) return;
+    if (document.hidden) {
+      if (trackRaf) {
+        cancelAnimationFrame(trackRaf);
+        trackRaf = 0;
+      }
+      clearTimeout(mutateTimer);
+      return;
+    }
+    const hadPending = pendingVisibleRescan;
+    pendingVisibleRescan = false;
+    syncAnchors(true);
+    if (hadPending || (location.pathname || "/") !== lastPathname) {
+      scheduleTrack(320, false);
+    }
+    scanWebConsent();
+    scanRevealablePaths();
+    scanDomMcpActivity();
+    syncConnectorActiveState(true);
+    if (transport.mode === "extension" && !state.loading) {
+      refreshAll(false, true);
+    }
+  };
+  document.addEventListener("visibilitychange", onVisibilityChange);
+
+  routeWatchTimer = setInterval(() => {
+    if (destroyed || document.hidden) return;
     if ((location.pathname || "/") !== lastPathname) {
       scheduleTrack(620, true);
     }
   }, 220);
 
-  let mutateTimer = null;
+  const CONSENT_CARD_SELECTOR = "remy-confirmation-card-v2, remy-confirmation-card, [data-preview-consent-card]";
+  const MAX_INSTANT_CONSENT_CHECKS = 24;
   const observer = new MutationObserver((records) => {
+    if (document.hidden) {
+      pendingVisibleRescan = true;
+      return;
+    }
     let external = false;
     let instantConsent = false;
+    let checkedAdded = 0;
     for (const rec of records) {
       const t = rec.target;
       if (!t) continue;
@@ -10386,25 +10466,44 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       ) {
         continue;
       }
-      const addedNodes = [...rec.addedNodes];
-      if (
-        addedNodes.length > 0 &&
-        addedNodes.every(
-          (n) =>
-            n instanceof Element &&
-            (n.hasAttribute("data-gb-path-reveal") || n.hasAttribute("data-gb-path-toast"))
-        )
-      ) {
-        continue;
+      const addedNodes = rec.addedNodes;
+      if (addedNodes && addedNodes.length > 0) {
+        let allBridgeNodes = true;
+        for (let i = 0; i < addedNodes.length; i++) {
+          const n = addedNodes[i];
+          if (
+            !(n instanceof Element) ||
+            (!n.hasAttribute("data-gb-path-reveal") && !n.hasAttribute("data-gb-path-toast"))
+          ) {
+            allBridgeNodes = false;
+            break;
+          }
+        }
+        if (allBridgeNodes) continue;
       }
       external = true;
-      for (const added of rec.addedNodes) {
-        if (!(added instanceof Element)) continue;
-        if (
-          added.matches?.("remy-confirmation-card-v2, remy-confirmation-card, [data-preview-consent-card]") ||
-          added.querySelector?.("remy-confirmation-card-v2, remy-confirmation-card, [data-preview-consent-card]")
-        ) {
-          instantConsent = true;
+      if (!instantConsent && addedNodes && addedNodes.length > 0 && checkedAdded < MAX_INSTANT_CONSENT_CHECKS) {
+        for (let i = 0; i < addedNodes.length && checkedAdded < MAX_INSTANT_CONSENT_CHECKS; i++) {
+          const added = addedNodes[i];
+          if (!(added instanceof Element)) continue;
+          checkedAdded += 1;
+          const tag = added.tagName;
+          if (
+            tag === "REMY-CONFIRMATION-CARD-V2" ||
+            tag === "REMY-CONFIRMATION-CARD" ||
+            added.hasAttribute?.("data-preview-consent-card") ||
+            added.matches?.(CONSENT_CARD_SELECTOR)
+          ) {
+            instantConsent = true;
+            break;
+          }
+          // 仅对浅层/小型新增子树做即时探测，切会话挂载大段历史 DOM 时交给防抖后的统一扫描，避免阻塞主线程
+          if (added.childElementCount > 0 && added.childElementCount <= 12) {
+            if (added.querySelector?.(CONSENT_CARD_SELECTOR)) {
+              instantConsent = true;
+              break;
+            }
+          }
         }
       }
     }
@@ -10420,6 +10519,10 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     clearTimeout(mutateTimer);
     // 流式输出文字等高频 DOM 变化时仅做防抖单次轻量检查，不再每帧触发 rAF 扫描
     mutateTimer = setTimeout(() => {
+      if (destroyed || document.hidden) {
+        if (document.hidden) pendingVisibleRescan = true;
+        return;
+      }
       syncAnchors(true);
       scanWebConsent();
       scanRevealablePaths();
@@ -10430,6 +10533,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   observer.observe(document.body, { childList: true, subtree: true });
 
   countdownTimer = setInterval(() => {
+    if (destroyed || document.hidden) return;
     for (const node of topShadow.querySelectorAll("[data-countdown-for]")) {
       const exp = node.getAttribute("data-expires-at");
       if (exp) node.textContent = formatRemaining(exp);
@@ -10440,10 +10544,11 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     const scheduleLivePoll = () => {
       if (destroyed) return;
       const busy =
-        scanDomMcpActivity() ||
-        (state.dashboard?.activeCalls?.length ?? 0) > 0 ||
-        state.approvals.some((a) => a.status === "running");
-      const delay = busy ? 850 : 3000;
+        !document.hidden &&
+        (scanDomMcpActivity() ||
+          (state.dashboard?.activeCalls?.length ?? 0) > 0 ||
+          state.approvals.some((a) => a.status === "running"));
+      const delay = document.hidden ? 6000 : busy ? 850 : 3000;
       liveTimer = setTimeout(async () => {
         if (destroyed) return;
         if (!document.hidden && !state.loading && state.decidingIds.size === 0 && state.policySaveState !== "saving") {
@@ -10483,6 +10588,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     window.removeEventListener("beforeunload", onPageHide);
     document.removeEventListener("transitionend", onTransitionEnd, true);
     document.removeEventListener("click", onPageClick, true);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
     observer.disconnect();
     pillResizeObserver?.disconnect();
     topResizeObserver?.disconnect();

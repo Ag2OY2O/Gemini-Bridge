@@ -109,6 +109,18 @@ function buttonText(node) {
   return (node.innerText || node.textContent || node.getAttribute("aria-label") || "").trim();
 }
 
+// 零重排快速读取按钮标签，避免扫描整页按钮时触发 Firefox innerText / getBoundingClientRect 强制同步布局
+function fastButtonText(node) {
+  const txt = node.textContent;
+  if (typeof txt === "string") {
+    const trimmed = txt.trim();
+    if (trimmed) return trimmed;
+    const aria = node.getAttribute?.("aria-label");
+    return typeof aria === "string" ? aria.trim() : "";
+  }
+  return (node.innerText || node.getAttribute?.("aria-label") || "").trim();
+}
+
 function hasOuterGuardButton(buttons) {
   return buttons.some((b) => OUTER_GUARD_WORDS.has(normalizeLabel(buttonText(b))));
 }
@@ -231,15 +243,15 @@ function findCardContainer(btn, root, ignoreRoot) {
 }
 
 export function scanGeminiConsentCards(root = document, ignoreRoot = null) {
-  const allButtons = [...root.querySelectorAll('button, [role="button"]')].filter(
-    (b) => (!ignoreRoot || !ignoreRoot.contains(b)) && isVisibleButton(b)
-  );
+  const rawButtons = root.querySelectorAll('button, [role="button"]');
   const seenHideEls = new Set();
   const detected = [];
 
-  for (const btn of allButtons) {
-    const norm = normalizeLabel(buttonText(btn));
+  for (const btn of rawButtons) {
+    if (ignoreRoot && ignoreRoot.contains(btn)) continue;
+    const norm = normalizeLabel(fastButtonText(btn));
     if (!DENY_WORDS.has(norm)) continue;
+    if (!isVisibleButton(btn)) continue;
     const match = findCardContainer(btn, root, ignoreRoot);
     if (!match) continue;
 
