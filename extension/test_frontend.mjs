@@ -1278,11 +1278,43 @@ function makeDoc(...cards) {
   const defCheck0 = wsForm0.querySelector('[data-field="workspace-default"]');
   assert.equal(defCheck0.checked, true, "0 工作区时默认勾选「设为默认工作区」");
 
+  // 按键隔离与重绘保焦回归：在工作区输入框按普通字符键时必须阻止事件冒泡到宿主页，且重绘时保留焦点
+  const topRoot0 = top0._shadow.querySelector(".gb-root");
+  let keyStopped = false;
+  topRoot0.dispatchEvent({
+    type: "keydown",
+    key: "D",
+    target: pathInput0,
+    composedPath: () => [pathInput0, wsForm0, topRoot0],
+    stopPropagation() {
+      keyStopped = true;
+    },
+  });
+  assert.equal(keyStopped, true, "工作区输入框按下普通字符键时必须阻止冒泡到 Gemini 宿主页");
+
+  pathInput0.selectionStart = 4;
+  pathInput0.selectionEnd = 4;
+  topRoot0.getRootNode = () => ({ activeElement: pathInput0 });
+  const origMockFocus = MockElement.prototype.focus;
+  let refocusedField = "";
+  let restoredSel = null;
+  MockElement.prototype.focus = function () {
+    refocusedField = this.getAttribute?.("data-field") || "";
+  };
+  MockElement.prototype.setSelectionRange = function (s, e) {
+    restoredSel = [s, e];
+  };
+
   // 提交相对路径 -> 透传后端 invalid_path 错误文案，不关闭表单
   pathInput0.value = "relative/dir";
   emitEl(pathInput0, "input");
   emitEl(wsForm0, "submit");
   await new Promise((r) => setTimeout(r, 20));
+  MockElement.prototype.focus = origMockFocus;
+  delete MockElement.prototype.setSelectionRange;
+  delete topRoot0.getRootNode;
+  assert.equal(refocusedField, "workspace-path", "renderTop 重绘时应保留 workspace-path 输入框焦点");
+  assert.deepEqual(restoredSel, [4, 4], "renderTop 重绘时应还原光标选区位置");
   const errBox0 = top0._shadow.querySelector(".gb-ws-error");
   assert.ok(errBox0?.textContent.includes("绝对路径"), "后端 invalid_path 错误应直接展示给用户");
 

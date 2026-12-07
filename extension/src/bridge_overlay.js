@@ -5035,6 +5035,22 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   topShadow.append(topStyle, topRoot);
   bottomShadow.append(bottomStyle, bottomRoot);
 
+  // 阻止浮窗内输入框按键继续向宿主页冒泡（防止关闭态 Shadow DOM 触发宿主页快捷键抢焦点）
+  const isolateEditableKeys = (rootNode) => {
+    if (!rootNode?.addEventListener) return;
+    const stopIfEditable = (ev) => {
+      const path = typeof ev.composedPath === "function" ? ev.composedPath() : [ev.target];
+      if (path.some(isEditableElement)) {
+        ev.stopPropagation?.();
+      }
+    };
+    rootNode.addEventListener("keydown", stopIfEditable);
+    rootNode.addEventListener("keypress", stopIfEditable);
+    rootNode.addEventListener("keyup", stopIfEditable);
+  };
+  isolateEditableKeys(topRoot);
+  isolateEditableKeys(bottomRoot);
+
   let toastTimer = null;
   let pollTimer = null;
   let liveTimer = null;
@@ -8904,8 +8920,14 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   function renderTop() {
     const activeEl = topRoot.getRootNode?.()?.activeElement;
     const keepNoteFocus = activeEl?.getAttribute?.("data-gb-note-input") === "1";
-    const selStart = keepNoteFocus ? activeEl.selectionStart : null;
-    const selEnd = keepNoteFocus ? activeEl.selectionEnd : null;
+    const activeDataField = !keepNoteFocus ? activeEl?.getAttribute?.("data-field") : "";
+    const keepFieldSelector = keepNoteFocus
+      ? '[data-gb-note-input="1"]'
+      : activeDataField && /^[a-zA-Z0-9_-]+$/.test(activeDataField)
+        ? `[data-field="${activeDataField}"]`
+        : "";
+    const selStart = keepFieldSelector ? activeEl.selectionStart : null;
+    const selEnd = keepFieldSelector ? activeEl.selectionEnd : null;
 
     const stack = el("div", { class: "gb-stack" });
     if (state.toast) {
@@ -8949,8 +8971,8 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     }
 
     topRoot.replaceChildren(stack);
-    if (keepNoteFocus) {
-      const nextInput = topRoot.querySelector('[data-gb-note-input="1"]');
+    if (keepFieldSelector) {
+      const nextInput = topRoot.querySelector(keepFieldSelector);
       if (nextInput && !nextInput.disabled) {
         nextInput.focus?.();
         if (selStart !== null && selEnd !== null && typeof nextInput.setSelectionRange === "function") {
