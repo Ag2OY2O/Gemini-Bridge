@@ -5,6 +5,7 @@ import contextlib
 import contextvars
 import json
 import logging
+import os
 import time
 from pathlib import Path
 
@@ -21,6 +22,20 @@ active_call = contextvars.ContextVar("bridge_authorized_call")
 logger = logging.getLogger(__name__)
 executing_job = contextvars.ContextVar("bridge_executing_job", default=None)
 secret_url_subject = contextvars.ContextVar("bridge_secret_url_subject", default=None)
+_ACTIVE_APPROVAL_STATES = ("pending", "approved", "running")
+_MAX_APPROVAL_WAIT_SECONDS = 45.0
+
+
+def resolve_approval_wait_seconds(explicit: float | None = None) -> float:
+    """Return bounded seconds to wait for local owner approval before returning pending."""
+    if explicit is not None:
+        return max(0.0, min(float(explicit), _MAX_APPROVAL_WAIT_SECONDS))
+    raw = os.environ.get("GEMINI_BRIDGE_APPROVAL_WAIT_SECONDS", "0").strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        return 0.0
+    return max(0.0, min(value, _MAX_APPROVAL_WAIT_SECONDS))
 
 
 class ProtectedMCP(FastMCP):
@@ -73,8 +88,9 @@ class ProtectedMCP(FastMCP):
 
 
 class Permissions:
-    def __init__(self, mcp, projects, auth, path, plugins):
+    def __init__(self, mcp, projects, auth, path, plugins, *, approval_wait: float | None = None):
         self.mcp, self.projects, self.auth = mcp, projects, auth
+        self.approval_wait = approval_wait
         self.instance = auth.issuer
         self.store = Store(path, note_instance=self.instance)
         self.plugins = plugins
@@ -241,6 +257,8 @@ class Permissions:
             mode="json", by_alias=True
         )
         if name == "approval_status":
+            wait_seconds = resolve_approval_wait_seconds(self.approval_wait)
+            await self._wait_for_approval(cid, a["id"], wait_seconds)
             result = self.status(cid, a["id"])
             return self.attach_notes(result, self.store.claim_pending_notes(cid, name, session["token"] if session else None))
         if name == "cancel_approval":
@@ -307,6 +325,28 @@ class Permissions:
                     project_asks=project_mode == "ask",
                 )
                 notes = self.store.claim_notes(db, cid, name, time.time(), session["token"] if session else None)
+            wait_seconds = resolve_approval_wait_seconds(self.approval_wait)
+            final_row = await self._wait_for_approval(cid, aid, wait_seconds)
+            if final_row and final_row["status"] not in _ACTIVE_APPROVAL_STATES:
+                extra_notes = self.store.claim_pending_notes(cid, name, session["token"] if session else None)
+                combined_notes = [*(notes or []), *(extra_notes or [])]
+                if final_row["result"]:
+                    with self.store.tx() as db:
+                        policy_match = self.store.policy(db, cid, final_row["project"])[0] == final_row["revision"]
+                    if policy_match:
+                        original = types.CallToolResult.model_validate_json(final_row["result"])
+                        return self.attach_notes(original, combined_notes)
+                    err_msg = "Project permissions changed."
+                elif final_row["status"] == "denied":
+                    err_msg = "Owner denied this request."
+                else:
+                    err_msg = f"Approval {final_row['status']}."
+                if combined_notes:
+                    err_result = types.CallToolResult(
+                        isError=True, content=[types.TextContent(type="text", text=err_msg)]
+                    )
+                    return self.attach_notes(err_result, combined_notes)
+                raise PermissionError(err_msg)
             receipt = {"id": aid, "status": "pending", "next": "Call approval_status with this id."}
             if notes:
                 receipt["_owner_messages"] = notes
@@ -521,6 +561,23 @@ class Permissions:
                 "INSERT INTO handles VALUES (?,?,?,?,?,?)",
                 (key, kind, cid, scope.project, scope.permissions[0], scope.targets[0]),
             )
+
+    async def _wait_for_approval(self, cid, aid, wait_seconds):
+        """Poll SQLite briefly so quick local approvals finish within the same MCP round-trip."""
+        if wait_seconds <= 0:
+            return None
+        deadline = time.monotonic() + wait_seconds
+        row = None
+        while True:
+            with self.store.tx() as db:
+                self.store.expire(db)
+                row = db.execute("SELECT * FROM approvals WHERE id=? AND cid=?", (aid, cid)).fetchone()
+                if not row or row["status"] not in _ACTIVE_APPROVAL_STATES:
+                    return row
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return row
+            await asyncio.sleep(min(0.2, remaining))
 
     def status(self, cid, aid):
         with self.store.tx() as db:

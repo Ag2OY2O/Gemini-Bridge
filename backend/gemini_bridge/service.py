@@ -88,7 +88,10 @@ class _SecretUrlAuthMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
-def build_app(state, port, origin, *, power=False, plugins=None, nonce, auth_mode="oauth", secret_token=None):
+def build_app(
+    state, port, origin, *, power=False, plugins=None, nonce, auth_mode="oauth", secret_token=None,
+    approval_wait=None,
+):
     if auth_mode not in ("oauth", "secret-url"):
         raise ValueError(f"Unsupported auth_mode: {auth_mode!r}")
     root = None if sys.platform == "win32" else Path("/")
@@ -151,7 +154,9 @@ def build_app(state, port, origin, *, power=False, plugins=None, nonce, auth_mod
     extensions.capabilities["sessionTickets"] = True
     extensions.capabilities["sessionModes"] = True
     extensions.load(plugins)
-    permissions = Permissions(mcp, projects, auth, state / "control.sqlite3", extensions)
+    permissions = Permissions(
+        mcp, projects, auth, state / "control.sqlite3", extensions, approval_wait=approval_wait
+    )
     if power:
         if not sys.platform.startswith("linux"):
             raise ValueError("Power control requires Linux logind.")
@@ -213,11 +218,14 @@ def build_app(state, port, origin, *, power=False, plugins=None, nonce, auth_mod
     return app
 
 
-def server(state, port, origin, *, power=False, plugins=None, nonce, auth_mode="oauth", secret_token=None):
+def server(
+    state, port, origin, *, power=False, plugins=None, nonce, auth_mode="oauth", secret_token=None,
+    approval_wait=None,
+):
     reap_dead_dirs(state / ".runs")
     app = build_app(
         state, port, origin, power=power, plugins=plugins, nonce=nonce,
-        auth_mode=auth_mode, secret_token=secret_token,
+        auth_mode=auth_mode, secret_token=secret_token, approval_wait=approval_wait,
     )
     return uvicorn.Server(uvicorn.Config(
         app, host="127.0.0.1", port=port, access_log=False,

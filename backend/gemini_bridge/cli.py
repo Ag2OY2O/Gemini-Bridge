@@ -308,6 +308,7 @@ def run(directory, args, *, mode=None, on_ready=None, stop_event=None, external_
                 directory, port, origin, power=args.enable_power,
                 plugins=[] if args.no_plugins else args.plugin, nonce=nonce,
                 auth_mode=auth_mode, secret_token=secret_token,
+                approval_wait=getattr(args, "approval_wait", None),
             )
             runtime = directory / "runtime.json"
             write_json(runtime, {
@@ -429,6 +430,12 @@ def main(argv=None):
             choices=("oauth", "secret-url"),
             default=None if name == "app" else "oauth",
             help="Authentication mode: standard OAuth 2.1 or 256-bit secret-url for direct desktop client linking",
+        )
+        serve.add_argument(
+            "--approval-wait",
+            type=float,
+            default=None,
+            help="Seconds to wait for quick local approval before returning pending (0-45; env GEMINI_BRIDGE_APPROVAL_WAIT_SECONDS)",
         )
         if name in ("tunnel", "app"):
             serve.add_argument("--tunnel-token", help="Cloudflare Named Tunnel token for a fixed HTTPS domain")
