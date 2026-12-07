@@ -109,7 +109,7 @@ class DesktopUiTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(dir=base) as proj_parent:
             state = Path(tmp) / "state"
             state.mkdir()
-            project_dir = Path(proj_parent) / "demo-project"
+            project_dir = Path(proj_parent) / "demo project"
             project_dir.mkdir()
             origin = "https://demo.example.com"
             write_json(state / "runtime.json", {"port": 47645, "origin": origin, "nonce": "n1"})
@@ -145,7 +145,49 @@ class DesktopUiTests(unittest.TestCase):
             add_res = api.add_folder_path(str(project_dir))
             self.assertTrue(add_res["ok"], add_res)
             saved = json.loads((state / "projects.json").read_text(encoding="utf-8"))
-            self.assertIn("demo-project", saved["projects"])
+            self.assertEqual(add_res["projectId"], "demo-project")
+            self.assertEqual(saved["projects"][add_res["projectId"]]["root"], str(project_dir))
+
+    def test_offline_remove_then_readd_does_not_restore_grants(self):
+        base = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(dir=base) as folders:
+            state = Path(tmp)
+            write_json(state / "projects.json", {"default": None, "projects": {}})
+            api = DesktopBridgeApi(state)
+            project = Path(folders) / "demo"
+            other = Path(folders) / "other"
+            for folder in (project, other):
+                folder.mkdir()
+                self.assertTrue(api.add_folder_path(str(folder))["ok"])
+            store = Store(state / "control.sqlite3")
+            cid = "conn_test"
+            origin = "https://bridge.example.com"
+            store.sync_links(origin, {cid: "Test"})
+            projects = read_json(state / "projects.json", {})["projects"]
+            policy = dict.fromkeys(("read", "write", "delete", "push", "power"), "allow")
+            policy.update(connectionId=cid, tasks={}, plugins={})
+            for project_id in projects:
+                store.save(project_id, policy, 0, projects, set())
+            with store.tx() as db:
+                def enqueue(instance, project_id):
+                    return store.enqueue(db, instance, cid, project_id, "write_file", ["file"], "test",
+                                         None, {"path": "file"}, {"action": "write_file"}, 1)
+                pending = enqueue(origin, "demo")
+                approved = enqueue("https://previous.example.com", "demo")
+                unaffected = enqueue(origin, "other")
+            store.decide(approved, "allow_once")
+
+            self.assertTrue(api.remove_project("demo")["ok"])
+            with store.tx() as db:
+                self.assertEqual(store.policy(db, cid, "demo"), (0, {}))
+            # Older versions could have left a policy row for this now-unregistered ID.
+            store.save("demo", policy, 0, projects, set())
+            self.assertEqual(api.add_folder_path(str(project))["projectId"], "demo")
+            with store.tx() as db:
+                self.assertEqual(store.policy(db, cid, "demo"), (0, {}))
+                self.assertEqual(store.policy(db, cid, "other"), (1, policy))
+                self.assertEqual(dict(db.execute("SELECT id,status FROM approvals")),
+                                 {pending: "stale", approved: "stale", unaffected: "pending"})
 
     def test_approval_watcher_triggers_once_and_clears(self):
         with tempfile.TemporaryDirectory() as tmp:

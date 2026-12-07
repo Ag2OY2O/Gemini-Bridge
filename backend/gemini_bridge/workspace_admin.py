@@ -35,6 +35,15 @@ def workspace_root(value, guard, protected):
     raise WorkspaceError("invalid_path", "目录不存在、不可访问或属于受保护的位置。")
 
 
+def revoke_workspace_access(store, db, project_id):
+    rows = db.execute(
+        "SELECT * FROM approvals WHERE project=? AND status IN ('pending','approved')", (project_id,)
+    ).fetchall()
+    for row in rows:
+        store.finish(db, row, "stale", "工作区已从白名单移除。")
+    db.execute("DELETE FROM policies WHERE project=?", (project_id,))
+
+
 def native_add(catalog, request):
     return native_workspace_request(catalog, {k: request[k] for k in ("path", "name", "makeDefault") if k in request})
 
@@ -197,6 +206,8 @@ class WorkspaceAdmin:
         default = name if make_default or current["default"] is None else current["default"]
 
         def on_tx(db):
+            if not existing:
+                revoke_workspace_access(self.store, db, name)
             if make_default and self.on_default:
                 self.on_default(db, name)
 
@@ -215,13 +226,7 @@ class WorkspaceAdmin:
         default = next(iter(entries), None) if current.get("default") == project_id else current.get("default")
 
         def on_tx(db):
-            rows = db.execute(
-                "SELECT * FROM approvals WHERE instance=? AND project=? AND status IN ('pending','approved')",
-                (self.instance, project_id),
-            ).fetchall()
-            for row in rows:
-                self.store.finish(db, row, "stale", "工作区已从白名单移除。")
-            db.execute("DELETE FROM policies WHERE project=?", (project_id,))
+            revoke_workspace_access(self.store, db, project_id)
 
         self._persist_projects(current, entries, default, on_tx=on_tx, remove_base_check=project_id)
         return {"removedId": project_id, "defaultProjectId": default, "projectsCount": len(entries)}

@@ -170,6 +170,10 @@ class ChatTicketTests(unittest.TestCase):
                     aid_b = pend_b["structuredContent"]["id"]
                     self.assertEqual(pend_a["structuredContent"]["status"], "pending")
                     self.assertEqual(pend_b["structuredContent"]["status"], "pending")
+                    cards = {card["id"]: card for card in native("approvals.list")["items"]}
+                    self.assertEqual(cards[aid_b]["allowOptions"], [])
+                    with self.assertRaisesRegex(Problem, "只支持单次"):
+                        Store(state / "control.sqlite3").decide(aid_b, "allow_all", instance=origin)
 
                     native("session.mode", cid=cid, path="/app/A", mode="readonly")
                     st_a = await call_tool("approval_status", id=aid_a, session_token=token_a)
@@ -177,6 +181,12 @@ class ChatTicketTests(unittest.TestCase):
                     self.assertEqual(st_a["structuredContent"]["status"], "stale")
                     self.assertEqual(st_b["structuredContent"]["status"], "pending")
                     self.assertFalse((project / "a_ask.txt").exists())
+                    self.assertFalse((project / "b_ask.txt").exists())
+                    native("approvals.decide", id=aid_b, decision="allow_once")
+                    async with asyncio.timeout(5):
+                        while not (project / "b_ask.txt").exists():
+                            await asyncio.sleep(0.05)
+                    self.assertEqual((project / "b_ask.txt").read_text(), "2")
 
                     # 项目明确禁止优先：项目 write="deny" 时，即使 B 是 inherit 也拒绝写入
                     native("session.mode", cid=cid, path="/app/B", mode="inherit")

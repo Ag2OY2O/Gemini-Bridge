@@ -9,6 +9,7 @@ import queue
 import shutil
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -57,7 +58,7 @@ def registered_tasks(path):
 
 def edit_projects(directory, args):
     from .files import build_path_guard
-    from .workspace_admin import workspace_root
+    from .workspace_admin import revoke_workspace_access, workspace_root
 
     registry = config(directory)
     projects = registry["projects"]
@@ -72,6 +73,7 @@ def edit_projects(directory, args):
             raise ValueError("Project IDs use 1–64 letters, digits, hyphens, or underscores.")
         if name in projects and not args.replace:
             raise ValueError(f"{name!r} is already registered. Pass --replace to update it.")
+        reset_access = name not in projects
         for other, spec in projects.items():
             other_root = Path(spec["root"])
             if other != name and (root.is_relative_to(other_root) or other_root.is_relative_to(root)):
@@ -85,11 +87,22 @@ def edit_projects(directory, args):
         name = args.name
         if name not in projects:
             raise ValueError(f"Unknown project {name!r}.")
+        reset_access = True
         del projects[name]
         if registry["default"] == name:
             registry["default"] = next(iter(projects), None)
+    # Removed IDs, including ones left behind by older versions, must start fresh.
+    control_path = directory / "control.sqlite3"
+    if reset_access and control_path.is_file():
+        from .control_store import Store
+        try:
+            store = Store(control_path)
+            with store.tx() as db:
+                revoke_workspace_access(store, db, name)
+        except sqlite3.Error as exc:
+            raise ValueError(f"Cannot revoke permissions for {name!r}: {exc}") from exc
     write_json(directory / "projects.json", registry)
-    print(name)
+    return name
 
 
 def _find_cloudflared():
@@ -478,7 +491,7 @@ def main(argv=None):
                 if args.command == "init":
                     init(directory)
                 else:
-                    edit_projects(directory, args)
+                    print(edit_projects(directory, args))
     except (ValueError, OSError) as exc:
         parser.exit(1, f"gemini-bridge: {exc}\n")
     except KeyboardInterrupt:

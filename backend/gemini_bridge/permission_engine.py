@@ -268,9 +268,8 @@ class Permissions:
             if session and cur_sess is None:
                 raise PermissionError("会话凭证已失效，请重新填入凭证。")
             session = cur_sess
-            mode, session_deny_reason = self.effective_mode(
-                scope.mode(policy), scope, session["mode"] if session else None
-            )
+            project_mode = scope.mode(policy)
+            mode, session_deny_reason = self.effective_mode(project_mode, scope, session["mode"] if session else None)
             if mode == "deny":
                 self.store.event(db, None, cid, scope.project, name, "denied", session_deny_reason or self._activity_summary(name, a, scope))
         if mode == "deny":
@@ -305,6 +304,7 @@ class Permissions:
                     a,
                     snap_payload,
                     revision,
+                    project_asks=project_mode == "ask",
                 )
                 notes = self.store.claim_notes(db, cid, name, time.time(), session["token"] if session else None)
             receipt = {"id": aid, "status": "pending", "next": "Call approval_status with this id."}
@@ -435,10 +435,14 @@ class Permissions:
                     or self.effective_mode(scope.mode(policy), scope, cur_sess["mode"])[0] == "deny"
                 ):
                     raise PermissionError("会话权限已变更，本次操作已中止。")
+                session = cur_sess
             if interrupted := self.owner_interruption(db, cid, tool, scope, session, deferred=approval_id is not None):
                 return interrupted
             call_summary = self._call_summary(name, args, scope)
-            call_id = self.store.start_tool_call(db, self.instance, scope.project, name, summary=call_summary)
+            call_id = self.store.start_tool_call(
+                db, self.instance, scope.project, name, summary=call_summary,
+                chat_path=session["path"] if session else None,
+            )
 
         token = executing_job.set((call_id, approval_id, cid))
         status = "failed"

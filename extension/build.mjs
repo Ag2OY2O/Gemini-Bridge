@@ -55,33 +55,26 @@ function copyRuntimeFiles(targetDir) {
   }
 }
 
-function tryCreateZip(targetDir, zipPath) {
+function createZip(targetDir, zipPath) {
   fs.rmSync(zipPath, { force: true });
   try {
     execFileSync("zip", ["-rq", zipPath, "."], { cwd: targetDir, stdio: "ignore" });
-    return true;
   } catch {
-    try {
-      execFileSync(
-        "python3",
-        [
-          "-c",
-          `import os, sys, zipfile
+    execFileSync(
+      process.env.PYTHON || (process.platform === "win32" ? "python" : "python3"),
+      [
+        "-c",
+        `import os, sys, zipfile
 src, out = sys.argv[1], sys.argv[2]
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
     for root, _, files in os.walk(src):
         for f in sorted(files):
             full = os.path.join(root, f)
             zf.write(full, os.path.relpath(full, src))`,
-          targetDir,
-          zipPath,
-        ],
-        { stdio: "ignore" }
-      );
-      return true;
-    } catch {
-      return false;
-    }
+        targetDir,
+        zipPath,
+      ]
+    );
   }
 }
 
@@ -105,9 +98,6 @@ for (const target of list) {
   fs.copyFileSync(manifestSrc, manifestDst);
 
   const zipPath = path.join(DIST_DIR, `gemini-bridge-${target.name}.zip`);
-  const zipped = tryCreateZip(outDir, zipPath);
-  console.log(
-    `[build] ${target.name} -> ${path.relative(ROOT_DIR, outDir)}/` +
-      (zipped ? ` (+ ${path.relative(ROOT_DIR, zipPath)})` : "")
-  );
+  createZip(outDir, zipPath);
+  console.log(`[build] ${target.name} -> ${path.relative(ROOT_DIR, outDir)}/ (+ ${path.relative(ROOT_DIR, zipPath)})`);
 }

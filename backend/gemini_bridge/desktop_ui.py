@@ -662,8 +662,8 @@ class DesktopBridgeApi:
             )
             try:
                 with state_lock(directory):
-                    edit_projects(directory, args)
-                return {"ok": True, "projectId": Path(cleaned).name, "path": cleaned}
+                    project_id = edit_projects(directory, args)
+                return {"ok": True, "projectId": project_id, "path": cleaned}
             except (ValueError, OSError) as exc:
                 return {"ok": False, "error": str(exc)}
         return {"ok": False, "error": reply.get("error", {}).get("message") or "添加目录失败。"}

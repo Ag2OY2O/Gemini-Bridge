@@ -175,6 +175,8 @@ python3 -m http.server 18765 --bind 127.0.0.1 --directory extension/src
 
 ## 协作开发
 
+在仓库根目录、已安装后端依赖的 Python 环境中运行 `python scripts/check.py`（需要 Node.js）。它依次跑后端单测、前端回归、双端扩展构建，并校验两个 ZIP；任一步失败即退出。
+
 本项目由多模型协同开发与交叉复测完成：
 
 - **Gemini 4 Neon**：双端浏览器扩展、页内灵动岛与审批交互设计、文档编写

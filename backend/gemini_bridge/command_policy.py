@@ -67,14 +67,12 @@ def valid_prefixes(value):
     )
 
 
-def command_approval(command, cwd):
-    prefix = command_prefix(command)
+def command_allow_options(prefix, prefixes):
     options = []
-    if prefix is not None:
+    if prefix is not None and prefix not in prefixes and len(prefixes) < 64:
         options.append({"decision": "allow_similar", "label": f"允许同类 ({prefix})", "prefix": prefix})
     options.append({
         "decision": "allow_all", "label": "允许所有命令",
         "hint": "该连接以后可在本项目发起任意命令，按你的本机系统账号权限运行。",
     })
-    return {"command": command, "cwd": cwd,
-            "risk": "normal" if prefix is not None else "high", "allowOptions": options}
+    return options

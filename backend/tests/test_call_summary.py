@@ -2,14 +2,16 @@
 import asyncio
 import json
 from pathlib import Path
+import sqlite3
 import subprocess
 import threading
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 
 from gemini_bridge import native_host, project_edit, project_registry
-from gemini_bridge.control_store import KEYS
+from gemini_bridge.control_store import KEYS, Store
 from gemini_bridge.permission_engine import Permissions, ProtectedMCP
 from gemini_bridge.permission_scope import Resolver
 from gemini_bridge.plugins import PluginContext
@@ -85,6 +87,7 @@ class ToolSummaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(summary["action"], call["action"])
         self.assertEqual(summary["projectId"], call["projectId"])
         self.assertEqual(summary["status"], status)
+        self.assertEqual(summary.get("sessionPath"), call.get("sessionPath"))
         self.assertGreaterEqual(summary["createdAt"], call["startedAt"])
 
     async def test_pending_and_store_actions_do_not_replace_summary(self):
@@ -106,10 +109,12 @@ class ToolSummaryTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.started.wait(), 2)
         active, = self.dashboard()["activeCalls"]
         self.assertEqual(active["action"], "write_file")
+        self.assertNotIn("sessionPath", active)
         self.assertEqual(self.file.read_text(), "original")
         self.release.set()
         await task
         self.assert_finished(active, "succeeded")
+        self.assertNotIn("sessionPath", self.dashboard()["lastToolCall"])
         self.assertEqual(self.file.read_text(), "updated")
 
         last = self.dashboard()["lastToolCall"]
@@ -142,6 +147,63 @@ class ToolSummaryTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.CancelledError):
             await second
         self.assert_finished(pending, "interrupted")
+
+    async def test_draft_promotion_carries_active_and_finished_calls_to_the_chat(self):
+        store, instance = self.engine.store, self.auth.issuer
+        draft, chat = f"draft:{uuid4()}", "/app/chat-new"
+        token = store.chat_ticket(instance, self.cid, draft)["sessionToken"]
+        args = {"path": str(self.file), "session_id": token}
+        self.release.set()
+        await self.engine.call(self.cid, "read_file", args)
+        finished = self.dashboard()["lastToolCall"]
+        self.assertEqual(finished["sessionPath"], draft)
+
+        self.release.clear()
+        self.started.clear()
+        pending = asyncio.create_task(self.engine.call(self.cid, "read_file", args))
+        try:
+            await asyncio.wait_for(self.started.wait(), 2)
+            active, = self.dashboard()["activeCalls"]
+            self.assertEqual(active["sessionPath"], draft)
+            with store.tx() as db:
+                other = store.start_tool_call(db, instance, "demo", "read_file", chat_path="/app/other")
+            self.assertEqual(store.chat_ticket(instance, self.cid, chat, token)["sessionToken"], token)
+            state = self.dashboard()
+            self.assertEqual({item["id"]: item["sessionPath"] for item in state["activeCalls"]},
+                             {active["id"]: chat, other: "/app/other"})
+            self.assertEqual(state["lastToolCall"], {**finished, "sessionPath": chat})
+        finally:
+            self.release.set()
+            await pending
+
+        finished = self.dashboard()["lastToolCall"]
+        self.assertEqual((finished["id"], finished["sessionPath"]), (active["id"], chat))
+
+    def test_legacy_call_tables_upgrade_and_keep_unscoped_rows(self):
+        path = self.bridge / "legacy.sqlite3"
+        db = sqlite3.connect(path)
+        try:
+            db.executescript("""
+                CREATE TABLE active_tool_calls(
+                    instance TEXT NOT NULL, id TEXT NOT NULL, project TEXT NOT NULL,
+                    action TEXT NOT NULL, started REAL NOT NULL, summary TEXT, PRIMARY KEY(instance,id));
+                CREATE TABLE last_tool_calls(
+                    instance TEXT PRIMARY KEY, id TEXT NOT NULL, project TEXT NOT NULL,
+                    action TEXT NOT NULL, status TEXT NOT NULL, finished REAL NOT NULL, summary TEXT);
+                INSERT INTO active_tool_calls VALUES ('test','running','demo','read_file',1,'a.txt');
+                INSERT INTO last_tool_calls VALUES ('test','done','demo','write_file','succeeded',1,'b.txt');
+            """)
+        finally:
+            db.close()
+        store = Store(path)
+        state = store.dashboard("test")
+        active, = state["activeCalls"]
+        self.assertEqual(active["summary"], "a.txt")
+        self.assertEqual(state["lastToolCall"]["summary"], "b.txt")
+        self.assertNotIn("sessionPath", active)
+        self.assertNotIn("sessionPath", state["lastToolCall"])
+        store.finish_tool_call("test", active["id"], "succeeded")
+        self.assertNotIn("sessionPath", store.dashboard("test")["lastToolCall"])
 
     async def test_slow_batch_read_keeps_dashboard_responsive(self):
         project_edit.add_edit_tools(self.mcp, self.projects)

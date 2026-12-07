@@ -697,15 +697,6 @@ export function renderApprovalsPanel(container, state, handlers) {
           text: onlyOpt.label,
         });
         allowMultiNode.addEventListener("click", () => handlers.onDecideApproval(item.id, onlyOpt.decision));
-      } else {
-        allowMultiNode = el("button", {
-          type: "button",
-          class: "btn btn-tonal",
-          disabled: busy,
-          title: "批准本次，并将该项目对应的此类权限设为「允许」（高危操作独立管控，不连带放开其他权限）",
-          text: "允许全部",
-        });
-        allowMultiNode.addEventListener("click", () => handlers.onDecideApproval(item.id, "allow_all"));
       }
 
       const denyBtn = el("button", {

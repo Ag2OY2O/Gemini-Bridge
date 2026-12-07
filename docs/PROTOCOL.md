@@ -92,8 +92,9 @@
 > - 核心未安装任何插件时，`plugins` 为空数组 `[]`，每条策略的 `policy.plugins` 为 `{}`；前端自动不显示任何 Godot 或其他插件专属开关。
 > - `service.origin`、`service.version`、`service.port` 为可选信息字段，未启动或离线时可省略或为 `null`。
 
-- `activeCalls` 为正在执行的 MCP 工具，按开始时间从新到旧。每项为 `{id,action,projectId,startedAt,stoppable?,approvalId?}`；当该调用为可由本机立即中断的执行（如 `run_command` / `run_task`）时设置 `stoppable: true`。通过审批启动的作业带上对应的 `approvalId`，审批卡用它匹配停止目标。后台作业直到退出才移出列表。
-- `lastToolCall` 为最近结束的 MCP 工具调用，形如 `{id,action,projectId,status,createdAt}`，`createdAt` 为结束时间。一次调用从执行中转为最近调用时沿用同一个 ID。等待审批、未执行的拒绝、审批状态查询与撤销、控制台保存权限均不计为工具执行。离线时是 `[]` 和 `null`；旧宿主可能省略字段。
+- `activeCalls` 为正在执行的 MCP 工具，按开始时间从新到旧。每项为 `{id,action,projectId,startedAt,stoppable?,approvalId?,sessionPath?}`；当该调用为可由本机立即中断的执行（如 `run_command` / `run_task`）时设置 `stoppable: true`。通过审批启动的作业带上对应的 `approvalId`，审批卡用它匹配停止目标。后台作业直到退出才移出列表。
+- `lastToolCall` 为最近结束的 MCP 工具调用，形如 `{id,action,projectId,status,createdAt,sessionPath?}`，`createdAt` 为结束时间。一次调用从执行中转为最近调用时沿用同一个 ID。等待审批、未执行的拒绝、审批状态查询与撤销、控制台保存权限均不计为工具执行。离线时是 `[]` 和 `null`；旧宿主可能省略字段。
+- `sessionPath` 是该调用绑定的会话路径。草稿转正时，已有调用也会更新为正式路径。页内灵动岛用它过滤执行状态，缺省时兼容原有显示；侧边栏和桌面伴侣仍监控全部调用。
 
 ### 2.2 `policy.save`
 请求：
@@ -138,6 +139,7 @@
       "targets": ["/path/to/file.py"],
       "diff": "--- a/file.py\n+++ b/file.py\n...",
       "impact": "修改 1 个文件（+2 / -1 行）",
+      "allowOptions": [{"decision":"allow_all","label":"允许全部"}],
       "createdAt": "2026-12-01T00:00:00Z",
       "expiresAt": "2026-12-01T00:05:00Z",
       "status": "pending"
@@ -147,6 +149,7 @@
 }
 ```
 - `actionLabel` 与 `risk`（`"normal" | "high"`）为可选字段，缺省时前端按 `action` 自动映射。
+- 待审卡的 `allowOptions` 列出「允许一次」和「拒绝」以外可用的持久放行选项。若只有会话要求逐次审批，列表为空。为空或旧后端未提供时，前端只显示单次放行和拒绝。
 
 ### 2.4 `approvals.decide`
 请求：`{ "v": 1, "op": "approvals.decide", "id": "apr_xxx", "decision": "allow_once" | "allow_similar" | "allow_all" | "deny" | "cancel" }`
@@ -157,7 +160,7 @@
 > `approvals.list` 中每条 `run_command` 待审批项可附带可选字段：
 > - `command`（字符串，原始命令文本，前端用于代码块高亮展示）
 > - `cwd`（字符串，执行目录）
-> - `allowOptions`（可选数组，如 `[{"decision":"allow_similar","label":"允许同类 (npm)","prefix":"npm"},{"decision":"allow_all","label":"允许所有命令"}]`），前端据此在「允许全部」位置渲染极简分裂切换按钮（默认选 `allow_similar`，点击箭头可在「允许同类」与「允许所有命令」之间一键切换）。
+> - 命令持久放行选项示例：`[{"decision":"allow_similar","label":"允许同类 (npm)","prefix":"npm"},{"decision":"allow_all","label":"允许所有命令"}]`。仅在两个选项都可用时显示切换按钮。
 
 ### 2.5 `activity.list`
 请求：`{ "v": 1, "op": "activity.list", "cursor": null }`
@@ -176,6 +179,13 @@
 - 重复提交相同目录返回已有项；对已有项指定 `makeDefault: true` 会将其更新为默认目录。登记本身**不写权限策略、不自动授予任何新权限**。
 - 成功响应 `data`：`{ "id": "<string>", "path": "<string>", "tasks": ["..."], "isDefault": <boolean> }`，此时目录已落盘并可用于 MCP 调用，前端立即刷新总览并选中该项。
 - 常见错误码：不存在/受保护/非绝对路径返回 `invalid_path`；无效简称返回 `invalid_name`；名称占用/目录重叠/达到 64 个上限返回 `project_conflict`；宿主离线返回 `unavailable`。
+
+#### 2.7.1 `projects.remove`
+请求：`{ "v": 1, "op": "projects.remove", "projectId": "demo" }`
+- 仅通过本机 Native Messaging 控制面调用，且只允许在扩展或桌面伴侣界面中由用户二次确认后触发；前端先检查 `dashboard.get` 的 `capabilities.workspaceRemove === true`，扩展方法为 `removeWorkspace(projectId)`。
+- 仅从已登记工作区白名单中移除该项目，**绝不删除磁盘上的任何真实目录与文件**；同时在事务内将该项目未决审批标记为 `stale` 并清除其权限策略记录。若移除的是当前默认工作区，自动将剩余首个工作区设为新默认项（无剩余项时为 `null`）。
+- 成功响应 `data`：`{ "removedId": "<string>", "defaultProjectId": "<string|null>", "projectsCount": <number> }`。
+- 常见错误码：名称格式非法返回 `invalid_name`；项目不存在返回 `not_found`；基础配置受保护或磁盘配置已外部修改返回 `project_conflict`；宿主离线返回 `unavailable`。
 
 ### 2.8 `path.reveal`
 请求：`{ "v": 1, "op": "path.reveal", "path": "/workspace/demo/src/app.py", "projectId": "demo" }`（`projectId` 可选）

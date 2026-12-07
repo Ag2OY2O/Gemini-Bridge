@@ -1,6 +1,6 @@
 // Gemini Bridge 页内嵌入式控制台（极简减法版 · Shadow DOM 隔离）
 // 1. 输入框下方：极简单行条（品牌与状态点 + 项目/模式 + 仅出现时才显示的待确认徽章 + 记录 / 设置）
-// 2. 输入框上方审批卡：标题与路径 + 一句话说明与默认收起的「查看改动」+ 一排「允许一次 / 允许全部 / 拒绝」
+// 2. 输入框上方审批卡：标题与路径 + 默认收起的「查看改动」+「允许一次 / 后端提供的长期放行选项 / 拒绝」
 // 3. 设置卡片：每次打开默认只显示摘要（「审批 / 完全放开」+「自动跳过网页自带确认卡」开关 + 折叠的「更多设置」）；
 //    开启「完全放开」或「自动跳过网页自带确认卡」均弹出统一的勾选确认框，打钩后才可点确认。
 
@@ -4968,7 +4968,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     seenActivityIds: new Set(),
     lastToolCallSeeded: false,
     seenToolCallIds: new Set(),
-    recentMcpCall: null, // { action, risk, until }
+    recentMcpCall: null, // { action, risk, sessionPath, until }
     domMcpCalling: false,
     glowActiveSince: 0,
     lastGlowMeta: null, // { mode, risk }
@@ -6578,6 +6578,14 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       const prevPath = lastPathname;
       lastPathname = curPath;
       forceRescan = true;
+      // 上一个会话的光晕不能在新会话里继续渐隐。
+      state.glowActiveSince = 0;
+      state.lastGlowMeta = null;
+      state.glowFade = null;
+      clearTimeout(glowFadeTimer);
+      glowFadeTimer = null;
+      state.domMcpCalling = false;
+      ensureRunningPoll();
       // 首页激活工具后发出首条消息跳进具体对话时，自动将该会话记为已激活
       if (
         isHomeUrlPath(prevPath) &&
@@ -7453,15 +7461,6 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         text: onlyOpt.label,
       });
       allowMultiControl.addEventListener("click", () => submitDecision(item, onlyOpt.decision));
-    } else {
-      allowMultiControl = el("button", {
-        type: "button",
-        class: "gb-btn-tonal",
-        disabled: busy,
-        title: "批准本次，并将该项目同类操作设为自动允许（高危项仍需单独确认）",
-        text: "允许全部",
-      });
-      allowMultiControl.addEventListener("click", () => submitDecision(item, "allow_all"));
     }
 
     const denyBtn = el("button", {
@@ -9208,7 +9207,17 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
 
   const RECENT_CALL_FADE_MS = 1200;
 
-  function triggerRecentMcpGlow(action, risk = "normal", durationMs = 4800, summary = "") {
+  function isCurrentSessionItem(item) {
+    return !item?.sessionPath || item.sessionPath === (location.pathname || "/");
+  }
+
+  function getLegacyRunningApproval() {
+    // 新版以 activeCalls 为准；全局审批队列可能没有会话路径。
+    if (Array.isArray(state.dashboard?.activeCalls)) return null;
+    return state.approvals.find((item) => item.status === "running" && isCurrentSessionItem(item));
+  }
+
+  function triggerRecentMcpGlow(action, risk = "normal", durationMs = 4800, summary = "", sessionPath = null) {
     const now = Date.now();
     const fadeMs = Math.min(RECENT_CALL_FADE_MS, Math.max(400, Math.floor(durationMs * 0.35)));
     const fadeAt = now + Math.max(800, durationMs - fadeMs);
@@ -9217,6 +9226,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       action,
       risk,
       summary: String(summary || "").trim(),
+      sessionPath,
       fadeAt,
       fadeMs,
       until,
@@ -9295,9 +9305,12 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   function getActiveMcpSignal() {
     const dash = state.dashboard;
     // 1) 后端若直接上报正在进行中的调用列表（向前兼容）
-    if (Array.isArray(dash?.activeCalls) && dash.activeCalls.length > 0) {
-      const stoppable = dash.activeCalls.find((c) => c && c.stoppable && c.id);
-      const first = stoppable || dash.activeCalls[0];
+    const activeCalls = Array.isArray(dash?.activeCalls)
+      ? dash.activeCalls.filter((call) => call && isCurrentSessionItem(call))
+      : [];
+    if (activeCalls.length > 0) {
+      const stoppable = activeCalls.find((call) => call.stoppable && call.id);
+      const first = stoppable || activeCalls[0];
       const act = first?.action || first?.tool || "";
       return {
         active: true,
@@ -9309,7 +9322,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     }
 
     // 2) 本机审批队列中正在执行
-    const runningApp = state.approvals.find((a) => a.status === "running");
+    const runningApp = getLegacyRunningApproval();
     if (runningApp) {
       const appDetail =
         runningApp.command ||
@@ -9353,7 +9366,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     }
 
     // 5) 自动放行的近期 MCP 调用余韵脉冲（保持数秒后平滑渐隐消失）
-    if (state.recentMcpCall && Date.now() < state.recentMcpCall.until) {
+    if (state.recentMcpCall && isCurrentSessionItem(state.recentMcpCall) && Date.now() < state.recentMcpCall.until) {
       const now = Date.now();
       const fading = Number.isFinite(state.recentMcpCall.fadeAt) && now >= state.recentMcpCall.fadeAt;
       const fadeElapsedMs = fading ? Math.max(0, now - state.recentMcpCall.fadeAt) : 0;
@@ -9367,7 +9380,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       };
     }
     const latestAct = state.activities[0];
-    if (latestAct && latestAct.status === "running") {
+    if (!Array.isArray(dash?.activeCalls) && latestAct?.status === "running" && isCurrentSessionItem(latestAct)) {
       const ageMs = latestAct.createdAt ? Date.now() - Date.parse(latestAct.createdAt) : 0;
       if (!Number.isFinite(ageMs) || ageMs < 5 * 60 * 1000) {
         return {
@@ -10171,11 +10184,11 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   }
 
   function ensureRunningPoll() {
-    const hasRunning = state.approvals.some((a) => a.status === "running");
+    const hasRunning = Boolean(getLegacyRunningApproval());
     if (hasRunning && !pollTimer) {
       pollTimer = setInterval(async () => {
         await refreshAll(false, true);
-        if (!state.approvals.some((a) => a.status === "running")) {
+        if (!getLegacyRunningApproval()) {
           clearInterval(pollTimer);
           pollTimer = null;
         }
@@ -10216,7 +10229,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       if (activeApprovals().length > prevPending) state.cardMinimized = false;
 
       if (hasDashSummary) {
-        const lt = dash?.lastToolCall;
+        const lt = isCurrentSessionItem(dash?.lastToolCall) ? dash?.lastToolCall : null;
         if (!state.lastToolCallSeeded) {
           if (lt?.id) state.seenToolCallIds.add(lt.id);
           state.lastToolCallSeeded = true;
@@ -10229,7 +10242,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
                 lt.status === "denied" || lt.status === "failed" || isHighRiskItem(lt)
                   ? "high"
                   : "normal";
-              triggerRecentMcpGlow(lt.action, callRisk, 5600, lt.summary || "");
+              triggerRecentMcpGlow(lt.action, callRisk, 5600, lt.summary || "", lt.sessionPath);
             }
           }
         }
@@ -10245,7 +10258,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           for (const x of freshActs) {
             if (!state.seenActivityIds.has(x.id)) {
               state.seenActivityIds.add(x.id);
-              if (!newestFresh) newestFresh = x;
+              if (!newestFresh && isCurrentSessionItem(x)) newestFresh = x;
             }
           }
           // 若后端尚未提供 lastToolCall，则用 activity 增量兜底点亮光晕
@@ -10256,7 +10269,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
                 newestFresh.status === "denied" || newestFresh.status === "failed" || isHighRiskItem(newestFresh)
                   ? "high"
                   : "normal";
-              triggerRecentMcpGlow(newestFresh.action, callRisk, 5600, newestFresh.summary || "");
+              triggerRecentMcpGlow(newestFresh.action, callRisk, 5600, newestFresh.summary || "", newestFresh.sessionPath);
             }
           }
         }
@@ -10282,6 +10295,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       state.loading = false;
       if (destroyed) return;
       const nextSig = JSON.stringify({
+        path: location.pathname || "/",
         err: state.transportError,
         st: state.dashboard?.service?.state,
         enf: state.dashboard?.enforcement,
@@ -10291,9 +10305,9 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         pathReveal: Boolean(state.dashboard?.capabilities?.pathReveal),
         rev: state.policyRevision,
         conns: state.dashboard?.connections?.length ?? 0,
-        activeCalls: (state.dashboard?.activeCalls ?? []).map((c) => c?.id || c?.action || c?.tool),
+        activeCalls: (state.dashboard?.activeCalls ?? []).map((c) => [c?.id || c?.action || c?.tool, c?.sessionPath]),
         lastTool: state.dashboard?.lastToolCall
-          ? `${state.dashboard.lastToolCall.id}:${state.dashboard.lastToolCall.status}`
+          ? [state.dashboard.lastToolCall.id, state.dashboard.lastToolCall.status, state.dashboard.lastToolCall.sessionPath]
           : null,
         apps: state.approvals.map((a) => `${a.id}:${a.status}`),
         notes: (state.dashboard?.ownerNotes ?? []).map((n) => [n.id, n.status, n.from]),
@@ -10546,8 +10560,8 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       const busy =
         !document.hidden &&
         (scanDomMcpActivity() ||
-          (state.dashboard?.activeCalls?.length ?? 0) > 0 ||
-          state.approvals.some((a) => a.status === "running"));
+          state.dashboard?.activeCalls?.some((call) => call && isCurrentSessionItem(call)) ||
+          getLegacyRunningApproval());
       const delay = document.hidden ? 6000 : busy ? 850 : 3000;
       liveTimer = setTimeout(async () => {
         if (destroyed) return;

@@ -282,6 +282,8 @@ async def smoke(folder, mode, record):
 
                 old = await queue("stale")
                 approved = await queue("policy updated")
+                card = next(c for c in native("approvals.list")["items"] if c["id"] == approved)
+                assert [opt["decision"] for opt in card["allowOptions"]] == ["allow_all"]
                 native("approvals.decide", id=approved, decision="allow_all")
                 await status(approved, "succeeded")
                 await status(old, "stale")
