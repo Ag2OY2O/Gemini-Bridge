@@ -668,6 +668,33 @@ class DesktopBridgeApi:
                 return {"ok": False, "error": str(exc)}
         return {"ok": False, "error": reply.get("error", {}).get("message") or "添加目录失败。"}
 
+    def remove_project(self, project_id: str) -> dict:
+        """从工作区白名单移除指定项目（不删除磁盘文件；离线时直接更新 projects.json）。"""
+        cleaned = (project_id or "").strip()
+        if not cleaned:
+            return {"ok": False, "error": "未指定要移除的工作区。"}
+        reply = self.dispatch({"v": 1, "op": "projects.remove", "projectId": cleaned})
+        if reply.get("ok"):
+            return {"ok": True, **(reply.get("data") or {})}
+        if reply.get("error", {}).get("code") == "unavailable":
+            from .cli import config as read_projects_config, edit_projects
+
+            directory = self.directory
+            args = SimpleNamespace(command="remove", name=cleaned)
+            try:
+                with state_lock(directory):
+                    edit_projects(directory, args)
+                    latest = read_projects_config(directory)
+                return {
+                    "ok": True,
+                    "removedId": cleaned,
+                    "defaultProjectId": latest.get("default"),
+                    "projectsCount": len(latest.get("projects") or {}),
+                }
+            except (ValueError, OSError) as exc:
+                return {"ok": False, "error": str(exc)}
+        return {"ok": False, "error": reply.get("error", {}).get("message") or "移除工作区失败。"}
+
     def pick_folder_and_add(self) -> dict:
         if self._window is None:
             return {"ok": False, "error": "窗口尚未初始化。"}

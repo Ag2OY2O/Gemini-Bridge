@@ -142,6 +142,23 @@ export const revealPath = (path, projectId = null) => request("path.reveal", { p
 export const addWorkspace = (path, name = "", makeDefault = false) =>
   request("projects.add", { path, name, makeDefault });
 
+export async function removeWorkspace(projectId) {
+  const pid = String(projectId ?? "").trim();
+  if (isDesktopApp()) {
+    const api = await waitForDesktopApi();
+    if (typeof api.remove_project === "function") {
+      const reply = await api.remove_project(pid);
+      if (!reply?.ok) {
+        throw Object.assign(new Error(reply?.error || "移除工作区失败。"), {
+          code: reply?.code || "remove_failed",
+        });
+      }
+      return reply;
+    }
+  }
+  return request("projects.remove", { projectId: pid });
+}
+
 export const stopCall = (id) => request("calls.stop", { id });
 
 export const enqueueNote = (text, mode = "note", cid = "*", options = {}) =>

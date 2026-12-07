@@ -39,6 +39,10 @@ def native_add(catalog, request):
     return native_workspace_request(catalog, {k: request[k] for k in ("path", "name", "makeDefault") if k in request})
 
 
+def native_remove(catalog, request):
+    return native_workspace_request(catalog, {"op": "projects.remove", "projectId": request["projectId"]})
+
+
 def native_workspace_request(catalog, message):
     endpoint = catalog.get("workspaceEndpoint")
     if not endpoint:
@@ -103,14 +107,23 @@ class WorkspaceAdmin:
                 if not secrets.compare_digest(request.pop("key").encode(), self.key.encode()):
                     return
                 action = request.pop("op", "projects.add")
-                fields = {"path", "projectId"} if action == "path.reveal" else {"path", "name", "makeDefault"}
-                if action not in {"projects.add", "path.reveal"} or "path" not in request or set(request) - fields:
+                if action == "path.reveal":
+                    fields, required_key = {"path", "projectId"}, "path"
+                elif action == "projects.remove":
+                    fields, required_key = {"projectId"}, "projectId"
+                elif action == "projects.add":
+                    fields, required_key = {"path", "name", "makeDefault"}, "path"
+                else:
+                    raise WorkspaceError("invalid_request", "本机请求参数有误。")
+                if required_key not in request or set(request) - fields:
                     raise WorkspaceError("invalid_request", "本机请求参数有误。")
                 async with self.lock:
                     if not self.running:
                         raise WorkspaceError("unavailable", "本机助手正在关闭。")
                     if action == "path.reveal":
                         data = await asyncio.to_thread(self.resolve_reveal, request)
+                    elif action == "projects.remove":
+                        data = await asyncio.to_thread(self.remove, request["projectId"])
                     else:
                         data = await asyncio.to_thread(self.add, request["path"], request.get("name", ""),
                                                        request.get("makeDefault", False))
@@ -131,6 +144,30 @@ class WorkspaceAdmin:
     def resolve_reveal(self, request):
         account_access = self.account_access is not None and self.account_access()
         return resolve_target(request["path"], request.get("projectId"), self.projects, account_access=account_access)
+
+    def _persist_projects(self, current, entries, default, *, on_tx=None, remove_base_check=None):
+        updated = dict(current, projects=entries, default=default)
+        disk = json.loads(self.registry.read_text(encoding="utf-8"))
+        if remove_base_check and self.overlay is not None and remove_base_check in disk["projects"]:
+            raise WorkspaceError("project_conflict", "基础配置中的工作区请通过命令行移除。")
+        target = self.registry
+        output = updated
+        if self.overlay is not None:
+            target = self.overlay
+            extra = json.loads(target.read_text(encoding="utf-8")) if target.exists() else {}
+            output = dict(extra, projects={k: v for k, v in entries.items() if k not in disk["projects"]},
+                          default=default)
+            disk = dict(disk, projects=disk["projects"] | extra.get("projects", {}),
+                        default=extra.get("default") or disk["default"])
+        if disk != current and disk != updated:
+            raise WorkspaceError("project_conflict", "磁盘上的项目配置已另行修改，请先重载本机助手。")
+        if disk != updated:
+            self.write_json(target, output)
+        with self.store.tx() as db:
+            self._update_catalog(db, projects=entries, default=default)
+            if on_tx:
+                on_tx(db)
+        self.projects.config = updated
 
     def add(self, path, name="", make_default=False):
         if type(make_default) is not bool:
@@ -158,24 +195,33 @@ class WorkspaceAdmin:
                     raise WorkspaceError("project_conflict", "工作区与已有目录重叠。")
             entries[name] = {"root": str(root), "instructions": [], "tasks": {}}
         default = name if make_default or current["default"] is None else current["default"]
-        updated = dict(current, projects=entries, default=default)
-        disk = json.loads(self.registry.read_text(encoding="utf-8"))
-        target = self.registry
-        output = updated
-        if self.overlay is not None:
-            target = self.overlay
-            extra = json.loads(target.read_text(encoding="utf-8")) if target.exists() else {}
-            output = dict(extra, projects={k:v for k,v in entries.items() if k not in disk["projects"]},
-                          default=default)
-            disk = dict(disk, projects=disk["projects"] | extra.get("projects", {}),
-                        default=extra.get("default") or disk["default"])
-        if disk != current and disk != updated:
-            raise WorkspaceError("project_conflict", "磁盘上的项目配置已另行修改，请先重载本机助手。")
-        if disk != updated:
-            self.write_json(target, output)
-        with self.store.tx() as db:
-            self._update_catalog(db, projects=entries, default=default)
+
+        def on_tx(db):
             if make_default and self.on_default:
                 self.on_default(db, name)
-        self.projects.config = updated
+
+        self._persist_projects(current, entries, default, on_tx=on_tx)
         return {"id": name, "path": str(root), "tasks": list(entries[name]["tasks"]), "isDefault": name == default}
+
+    def remove(self, project_id):
+        """从已登记工作区列表中移除指定项目（不删除磁盘上的任何真实目录与文件）。"""
+        if not isinstance(project_id, str) or not NAME.fullmatch(project_id):
+            raise WorkspaceError("invalid_name", "工作区名称格式无效。")
+        current = self.projects.config
+        entries = dict(current["projects"])
+        if project_id not in entries:
+            raise WorkspaceError("not_found", f"工作区「{project_id}」不存在或已被移除。")
+        del entries[project_id]
+        default = next(iter(entries), None) if current.get("default") == project_id else current.get("default")
+
+        def on_tx(db):
+            rows = db.execute(
+                "SELECT * FROM approvals WHERE instance=? AND project=? AND status IN ('pending','approved')",
+                (self.instance, project_id),
+            ).fetchall()
+            for row in rows:
+                self.store.finish(db, row, "stale", "工作区已从白名单移除。")
+            db.execute("DELETE FROM policies WHERE project=?", (project_id,))
+
+        self._persist_projects(current, entries, default, on_tx=on_tx, remove_base_check=project_id)
+        return {"removedId": project_id, "defaultProjectId": default, "projectsCount": len(entries)}

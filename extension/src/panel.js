@@ -16,6 +16,7 @@ import {
   listApprovals,
   openSkillFolder,
   pickFolderAndAdd,
+  removeWorkspace,
   restartDesktopService,
   rotateSecretUrl,
   saveProjectPolicy,
@@ -64,6 +65,8 @@ const state = {
 
   selectedConnectionId: "",
   selectedProjectId: "",
+  removingProjectConfirmId: null,
+  removingProjectId: null,
   moreSettingsOpen: false,
   riskConfirm: null,
   policyDraft: null,
@@ -760,6 +763,37 @@ const handlers = {
     } finally {
       state.cancellingNoteIds.delete(noteId);
       renderAll();
+    }
+  },
+
+  onRequestRemoveProject(projectId) {
+    state.removingProjectConfirmId = projectId || null;
+    renderOverviewPanel($("panel-overview"), state, handlers);
+  },
+
+  onCancelRemoveProject() {
+    state.removingProjectConfirmId = null;
+    renderOverviewPanel($("panel-overview"), state, handlers);
+  },
+
+  async onConfirmRemoveProject(projectId) {
+    const targetId = String(projectId ?? "").trim();
+    if (!targetId || state.removingProjectId) return;
+    state.removingProjectId = targetId;
+    renderOverviewPanel($("panel-overview"), state, handlers);
+    try {
+      const res = await removeWorkspace(targetId);
+      state.removingProjectConfirmId = null;
+      state.removingProjectId = null;
+      if (state.selectedProjectId === targetId) {
+        state.selectedProjectId = typeof res?.defaultProjectId === "string" ? res.defaultProjectId : "";
+      }
+      await refreshAll(true);
+      showToast(`已从列表移除工作区「${targetId}」（本地目录未删除）`);
+    } catch (error) {
+      state.removingProjectId = null;
+      renderOverviewPanel($("panel-overview"), state, handlers);
+      showToast(error?.message || "移除工作区失败", "error");
     }
   },
 };

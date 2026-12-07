@@ -5,6 +5,7 @@ import {
   addWorkspace,
   cancelNote,
   chatTicket,
+  removeWorkspace,
   revealPath,
   decideApproval,
   enqueueNote,
@@ -209,6 +210,8 @@ async function handleOperation(message, sender) {
       return revealPath(message.path, message.projectId);
     case "projects.add":
       return addWorkspace(message.path, message.name, message.makeDefault);
+    case "projects.remove":
+      return removeWorkspace(message.projectId);
     case "policy.save":
       return saveProjectPolicy(message.projectId, message.policy, message.revision);
     case "approvals.list":

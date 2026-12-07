@@ -10,7 +10,7 @@ from . import __version__
 from .control_store import Problem, Store
 from .settings import read_json, state_dir
 
-from .workspace_admin import WorkspaceError, native_add, native_workspace_request
+from .workspace_admin import WorkspaceError, native_add, native_remove, native_workspace_request
 from .path_reveal import RevealError, desktop_available, show_target
 
 MAX_REQUEST = 8192
@@ -45,6 +45,7 @@ def dashboard(directory, store, instance, service):
             store.catalog(instance) if store else read_json(directory / "projects.json", {"projects": {}, "default": None})
         )
         capabilities = dict(data.get("capabilities", {}), workspaceAdd=bool(data.get("workspaceEndpoint")),
+                            workspaceRemove=bool(data.get("workspaceEndpoint")),
                             pathReveal=bool(data.get("revealSupported")) and desktop_available()) if store else {}
         plugins = data.get("plugins", []) if store else []
         for name, p in list(data["projects"].items())[:64]:
@@ -87,6 +88,7 @@ def dispatch(request, directory=None):
     fields = {
         "dashboard.get": set(),
         "projects.add": {"path"},
+        "projects.remove": {"projectId"},
         "path.reveal": {"path"},
         "policy.save": {"projectId", "policy", "revision"},
         "approvals.list": set(),
@@ -151,6 +153,8 @@ def dispatch(request, directory=None):
             data = show_target(target)
         elif op == "projects.add":
             data = native_add(store.catalog(instance), request)
+        elif op == "projects.remove":
+            data = native_remove(store.catalog(instance), request)
         elif op == "policy.save":
             catalog = store.catalog(instance)
             data = store.save(

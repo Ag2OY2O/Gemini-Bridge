@@ -998,8 +998,8 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
-  min-width: 176px;
-  max-width: 260px;
+  min-width: 212px;
+  max-width: 300px;
   padding: 4px;
   border-radius: 12px;
   background: var(--bg);
@@ -1010,6 +1010,99 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   flex-direction: column;
   gap: 2px;
   animation: gb-enter 120ms cubic-bezier(0.2, 0.85, 0.25, 1);
+}
+
+.gb-proj-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.gb-proj-row > .gb-proj-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.gb-proj-del-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-muted);
+  opacity: 0.68;
+  transition: background-color 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+}
+.gb-proj-row:hover .gb-proj-del-btn,
+.gb-proj-del-btn:focus-visible {
+  opacity: 1;
+}
+.gb-proj-del-btn:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+  opacity: 1;
+}
+.gb-proj-del-btn:disabled {
+  opacity: 0.38;
+  cursor: wait;
+}
+
+.gb-proj-confirm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--danger-soft);
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
+}
+.gb-proj-confirm-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 560;
+  color: var(--danger);
+}
+.gb-proj-confirm-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.gb-proj-confirm-ok,
+.gb-proj-confirm-cancel {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 560;
+  line-height: 1;
+}
+.gb-proj-confirm-ok {
+  border: 0;
+  background: var(--danger-solid);
+  color: #fff;
+}
+.gb-proj-confirm-ok:hover:not(:disabled) { filter: brightness(1.08); }
+.gb-proj-confirm-ok:disabled { opacity: 0.55; cursor: wait; }
+.gb-proj-confirm-cancel {
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elev);
+  color: var(--ink-sec);
+}
+.gb-proj-confirm-cancel:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--ink);
 }
 
 .gb-proj-item {
@@ -4839,6 +4932,9 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
 
     // 添加工作区表单状态：{ path: string, name: string, makeDefault: boolean, submitting: boolean, error: string } | null
     workspaceAddForm: null,
+    // 移除工作区二次确认/提交状态
+    removingProjectConfirmId: null,
+    removingProjectId: null,
 
     selectedConnectionId: "",
     selectedProjectId: "",
@@ -5378,6 +5474,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     state.projectMenuOpen = false;
     state.riskConfirm = null;
     state.workspaceAddForm = null;
+    state.removingProjectConfirmId = null;
     state.connectorPicker = null;
     const shouldSmoothCollapse = Boolean(
       lastIsHomeMode && !islandHovered && !state.islandExpanded && !cachedFound?.explicit && !shuttleState.active
@@ -5404,6 +5501,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     state.projectMenuOpen = false;
     state.riskConfirm = null;
     state.workspaceAddForm = null;
+    state.removingProjectConfirmId = null;
     state.connectorPicker = null;
     if (tab === "records" || tab === "notes") {
       refreshAll(false, true);
@@ -5827,12 +5925,17 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     return Boolean(dash?.capabilities?.workspaceAdd) && typeof transport.addWorkspace === "function";
   }
 
+  function canRemoveWorkspace(dash = state.dashboard) {
+    return Boolean(dash?.capabilities?.workspaceRemove) && typeof transport.removeWorkspace === "function";
+  }
+
   function openWorkspaceAddForm() {
     const dash = state.dashboard;
     if (!canAddWorkspace(dash)) return;
     state.drawerTab = "settings";
     state.projectMenuOpen = false;
     state.riskConfirm = null;
+    state.removingProjectConfirmId = null;
     state.workspaceAddForm = {
       path: "",
       name: "",
@@ -5889,6 +5992,39 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         state.workspaceAddForm.error = err?.message || "添加工作区失败，请检查目录路径后重试。";
         renderTop();
       }
+    }
+  }
+
+  async function confirmRemoveWorkspace(projectId) {
+    const targetId = String(projectId ?? "").trim();
+    if (!targetId || state.removingProjectId || !canRemoveWorkspace(state.dashboard)) return;
+    state.removingProjectId = targetId;
+    renderTop();
+    try {
+      const res = await transport.removeWorkspace(targetId);
+      if (destroyed) return;
+      state.removingProjectConfirmId = null;
+      state.removingProjectId = null;
+      state.projectMenuOpen = false;
+      state.riskConfirm = null;
+      if (state.selectedProjectId === targetId) {
+        const nextDefault = typeof res?.defaultProjectId === "string" && res.defaultProjectId ? res.defaultProjectId : "";
+        state.selectedProjectId = nextDefault;
+      }
+      await refreshAll(true, false);
+      if (destroyed) return;
+      const remaining = state.dashboard?.projects ?? [];
+      if (!remaining.some((p) => p.id === state.selectedProjectId)) {
+        state.selectedProjectId = remaining.find((p) => p.isDefault)?.id || remaining[0]?.id || "";
+      }
+      syncPolicySelection(true);
+      renderAll();
+      showToast(`已从列表移除工作区「${targetId}」（本地目录未删除）`);
+    } catch (err) {
+      if (destroyed) return;
+      state.removingProjectId = null;
+      renderTop();
+      showToast(err?.message || "移除工作区失败，请重试。", "error");
     }
   }
 
@@ -7747,11 +7883,12 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     ]);
 
     const allowWorkspaceAdd = canAddWorkspace(dash);
+    const allowWorkspaceRemove = canRemoveWorkspace(dash);
     const hasInteractiveProjectMenu = Boolean(
       isSettings &&
         dash &&
         dash.service?.state === "ready" &&
-        (dash.projects.length > 1 || (dash.projects.length === 1 && allowWorkspaceAdd))
+        (dash.projects.length > 1 || (dash.projects.length === 1 && (allowWorkspaceAdd || allowWorkspaceRemove)))
     );
 
     if (hasInteractiveProjectMenu) {
@@ -7764,12 +7901,13 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           class: "gb-proj-trigger",
           "aria-haspopup": "listbox",
           "aria-expanded": String(state.projectMenuOpen),
-          "aria-label": allowWorkspaceAdd ? "切换或添加工作区" : "切换项目",
+          "aria-label": allowWorkspaceAdd ? "切换或管理工作区" : "切换或管理项目",
         },
         [el("span", { text: state.selectedProjectId || dash.projects[0]?.id || "" }), chev]
       );
       trigger.addEventListener("click", () => {
         state.projectMenuOpen = !state.projectMenuOpen;
+        if (!state.projectMenuOpen) state.removingProjectConfirmId = null;
         renderTop();
       });
 
@@ -7778,6 +7916,47 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         const menu = el("div", { class: "gb-proj-menu", role: "listbox", "aria-label": "选择工作区" });
         for (const p of dash.projects) {
           const selected = p.id === state.selectedProjectId;
+          const confirmingThis = allowWorkspaceRemove && state.removingProjectConfirmId === p.id;
+          const busyRemovingThis = state.removingProjectId === p.id;
+          if (confirmingThis) {
+            const confirmBtn = el("button", {
+              type: "button",
+              class: "gb-proj-confirm-ok",
+              "data-action": "confirm-workspace-remove",
+              "data-project-id": p.id,
+              disabled: busyRemovingThis,
+              title: "仅从工作区列表移除，不会删除磁盘目录",
+              text: busyRemovingThis ? "移除中…" : "确认移除",
+            });
+            confirmBtn.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              confirmRemoveWorkspace(p.id);
+            });
+            const cancelBtn = el("button", {
+              type: "button",
+              class: "gb-proj-confirm-cancel",
+              "data-action": "cancel-workspace-remove",
+              disabled: busyRemovingThis,
+              text: "取消",
+            });
+            cancelBtn.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              state.removingProjectConfirmId = null;
+              renderTop();
+            });
+            menu.append(
+              el("div", { class: "gb-proj-confirm-row", role: "group", "aria-label": `确认移除工作区 ${p.id}` }, [
+                el("span", {
+                  class: "gb-proj-confirm-text",
+                  title: `仅从列表移除「${p.id}」，不删除本地文件夹`,
+                  text: `移除「${p.id}」？`,
+                }),
+                el("div", { class: "gb-proj-confirm-acts" }, [confirmBtn, cancelBtn]),
+              ])
+            );
+            continue;
+          }
+
           const item = el(
             "button",
             {
@@ -7800,10 +7979,34 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
             state.projectMenuOpen = false;
             state.riskConfirm = null;
             state.workspaceAddForm = null;
+            state.removingProjectConfirmId = null;
             syncPolicySelection(true);
             renderAll();
           });
-          menu.append(item);
+
+          if (!allowWorkspaceRemove) {
+            menu.append(item);
+          } else {
+            const delBtn = el(
+              "button",
+              {
+                type: "button",
+                class: "gb-proj-del-btn",
+                "data-action": "request-workspace-remove",
+                "data-project-id": p.id,
+                disabled: Boolean(state.removingProjectId),
+                title: `移除工作区「${p.id}」（仅从列表移除，不删本地目录）`,
+                "aria-label": `移除工作区 ${p.id}`,
+              },
+              [svgIcon("trash", 12)]
+            );
+            delBtn.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              state.removingProjectConfirmId = p.id;
+              renderTop();
+            });
+            menu.append(el("div", { class: "gb-proj-row" }, [item, delBtn]));
+          }
         }
         if (allowWorkspaceAdd) {
           menu.append(el("div", { class: "gb-proj-sep", role: "separator" }));
