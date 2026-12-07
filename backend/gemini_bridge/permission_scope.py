@@ -42,6 +42,7 @@ class Scope:
     targets: list
     impact: str
     command_prefix: str | None = None
+    window_identity: tuple[int, int, int, str] | None = None
 
     def summary(self):
         paths = ", ".join(self.targets)
@@ -114,6 +115,8 @@ def batch_edit_diff(action, args, paths, signature):
 
 
 def preview(action, args, scope):
+    if scope.window_identity is not None:
+        return list(scope.window_identity), None
     paths = [Path(p) for p in scope.targets]
     signature = [[str(p), file_stamp(p)] for p in paths]
     if action in BATCH_EDIT_TOOLS:

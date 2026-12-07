@@ -58,6 +58,8 @@ class Store(NoteRouting):
                 CREATE TABLE IF NOT EXISTS handles(
                     id TEXT, kind TEXT, cid TEXT, project TEXT, permission TEXT, target TEXT,
                     PRIMARY KEY(id,kind));
+                CREATE TABLE IF NOT EXISTS window_captures(
+                    path TEXT PRIMARY KEY, cid TEXT NOT NULL, project TEXT NOT NULL, expires REAL NOT NULL);
             """)
         with self.tx() as db:
             self.migrate_notes(db)

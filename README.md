@@ -144,6 +144,10 @@ python3 -m http.server 18765 --bind 127.0.0.1 --directory extension/src
 
 ---
 
+## Windows 窗口截图
+
+在 Windows 交互式桌面上，`window_screenshot` 按完整标题选择一个可见、未最小化的窗口。同名窗口需先消除歧义。截图遵循所选项目的读取权限。需要审批时，通过 `approval_status` 获取结果。工具返回截图路径和 15 分钟内可用的一次性下载链接。将返回的 screenshot_path 直接传给 read_image 即可读取截图缓存，读取仍受原项目权限限制。某些应用或受保护内容可能无法正常渲染。
+
 ## 可选插件（Web 预览 / Godot 扩展）
 
 核心不包含任何浏览器引擎或游戏引擎依赖，可按需通过安装脚本组合启用：

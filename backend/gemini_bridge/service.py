@@ -46,6 +46,8 @@ SERVER_INSTRUCTIONS = (
     "use `git_read` / `git_exec` for local Git repositories; and use `run_command` / `run_task` for local commands. "
     "If a call returns `status=\"pending\"`, ask the user to confirm in the local Gemini Bridge approval card. "
     "After the user confirms, check `approval_status` with the returned request ID. "
+    "window_screenshot returns file metadata. To view the capture, pass its screenshot_path directly to read_image. "
+    "Do not copy the file into the project. Do not infer image content from metadata. "
     "When referencing, editing, or creating local files or directories in your reply, include their full local path "
     "in inline backticks (例如 `/path/to/file` 或 `D:\\path\\to\\file`) rather than `file://` links so the user can "
     "reveal them in their file manager with one click.\n\n"
@@ -147,6 +149,10 @@ def build_app(state, port, origin, *, power=False, plugins=None, nonce, auth_mod
     add_git_tools(mcp, root, state, projects)
     extensions = PluginContext(mcp, projects, state, auth)
     register_commands(extensions)
+    if sys.platform == "win32":
+        from .window_screenshot import register_window_screenshot
+
+        register_window_screenshot(extensions)
     extensions.capabilities["command"] = True
     extensions.capabilities["sessionTickets"] = True
     extensions.capabilities["sessionModes"] = True
