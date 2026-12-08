@@ -3288,6 +3288,14 @@ function makeDoc(...cards) {
       await new Promise((r) => setTimeout(r, 25));
       const langSel = topShadow.querySelector('[data-field="ui-language"]');
       assert.ok(langSel, "更多设置中应包含界面语言选择器");
+      const langOpts = langSel.querySelectorAll("option");
+      assert.equal(langOpts.length, 3, "界面语言选择器应包含 3 个选项");
+      assert.equal(langOpts[0].getAttribute("value"), "auto");
+      assert.equal(langOpts[0].textContent, "Auto (System)");
+      assert.equal(langOpts[1].getAttribute("value"), "en");
+      assert.equal(langOpts[1].textContent, "English");
+      assert.equal(langOpts[2].getAttribute("value"), "zh-CN");
+      assert.equal(langOpts[2].textContent, "简体中文");
       langSel.value = "zh-CN";
       langSel.dispatchEvent({ type: "change" });
       await new Promise((r) => setTimeout(r, 20));

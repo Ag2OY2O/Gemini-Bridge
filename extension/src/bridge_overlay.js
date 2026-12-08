@@ -8545,19 +8545,20 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           });
           const curLangPref = getLangPref();
           for (const opt of LANG_OPTIONS) {
-            const label = opt.value === "auto" ? tr("lang.auto") : opt.label;
-            const o = el("option", { value: opt.value, text: label });
-            if (opt.value === curLangPref) o.selected = true;
+            const label = opt.labelKey ? tr(opt.labelKey) : opt.label;
+            const o = el("option", { value: opt.code, text: label });
+            if (opt.code === curLangPref) o.selected = true;
             langSel.append(o);
           }
+          langSel.value = curLangPref;
           langSel.addEventListener("change", () => {
             const next = langSel.value;
             setLangPref(next);
             if (typeof transport.setLanguage === "function") {
               transport.setLanguage(next).catch(() => {});
             }
-            const optObj = LANG_OPTIONS.find((x) => x.value === next);
-            const label = !optObj || optObj.value === "auto" ? tr("lang.auto") : optObj.label;
+            const optObj = LANG_OPTIONS.find((x) => x.code === next);
+            const label = !optObj || optObj.labelKey ? tr(optObj?.labelKey || "lang.auto") : optObj.label;
             showToast(tr("lang.saved", { current: label }), "ok");
             renderAll();
           });
