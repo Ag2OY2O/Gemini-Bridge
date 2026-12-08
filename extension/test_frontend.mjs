@@ -3236,6 +3236,69 @@ function makeDoc(...cards) {
   assert.equal(enActBox.querySelector(".tag")?.textContent, "Approved", "英文模式活动列表应渲染 Approved");
   assert.equal(enActBox.querySelector(".activity-action")?.textContent, "Patch file", "英文模式活动动作名应渲染 Patch file");
 
+  // 15B. 灵动岛 overlay 英文模式与语言切换回调验证
+  {
+    const doc = makeDoc();
+    globalThis.document = doc;
+    globalThis.location.pathname = "/app/i18n-test";
+    const pill = new MockElement("div", { class: "text-input-field" });
+    doc.body.append(pill);
+    let savedLang = null;
+    const ov = mountGeminiBridgeOverlay({
+      shadowMode: "open",
+      transport: {
+        mode: "demo",
+        setLanguage: async (lang) => {
+          savedLang = lang;
+          return { pref: lang, effective: lang === "auto" ? "en" : lang };
+        },
+        getDashboard: async () => ({
+          service: { state: "ready", version: "0.1.7", port: 47645 },
+          enforcement: "active",
+          uiLanguage: { pref: "en", effective: "en", supported: ["en", "zh-CN"] },
+          capabilities: { workspaceAdd: true },
+          projects: [{ id: "demo-app", path: "/workspace/demo-app", tasks: [], isDefault: true }],
+          connections: [{ id: "conn-1", label: "Gemini · demo" }],
+          policies: [{ projectId: "demo-app", connectionId: "conn-1", revision: 1, policy: { read: "allow", write: "ask", delete: "ask", push: "deny", power: "deny", command: "ask", commandAllowPrefixes: [], tasks: {}, plugins: {} } }],
+          plugins: [],
+          pendingCount: 0,
+          activeCalls: [],
+          lastToolCall: null,
+        }),
+        listApprovals: async () => ({ items: [] }),
+        listActivity: async () => ({ items: [{ id: "a-en", action: "apply_patch", status: "approved", projectId: "demo-app", createdAt: "2026-12-08T00:00:00Z", summary: "ok" }], nextCursor: null }),
+      },
+    });
+    try {
+      await new Promise((r) => setTimeout(r, 35));
+      const bottomShadow = doc.querySelector('[data-gemini-bridge-host="bottom"]')._shadow;
+      const topShadow = doc.querySelector('[data-gemini-bridge-host="top"]')._shadow;
+      const settingsBtn = bottomShadow.querySelector('[data-action="open-settings"]');
+      assert.ok(settingsBtn, "英文模式灵动岛应渲染设置按钮");
+      assert.ok(
+        !/[\u4e00-\u9fff]/.test(settingsBtn.getAttribute("title") || ""),
+        `英文模式设置按钮 title 不应包含中文，实际为：${settingsBtn.getAttribute("title")}`
+      );
+      settingsBtn.click();
+      await new Promise((r) => setTimeout(r, 25));
+      assert.ok(topShadow.textContent.includes("Permissions & Settings"), "英文模式抽屉标题应为 Permissions & Settings");
+      const moreBtn = [...topShadow.querySelectorAll("button")].find((b) => b.textContent.includes("More settings"));
+      assert.ok(moreBtn, "英文模式应包含 More settings 折叠按钮");
+      moreBtn.click();
+      await new Promise((r) => setTimeout(r, 25));
+      const langSel = topShadow.querySelector('[data-field="ui-language"]');
+      assert.ok(langSel, "更多设置中应包含界面语言选择器");
+      langSel.value = "zh-CN";
+      langSel.dispatchEvent({ type: "change" });
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(savedLang, "zh-CN", "在灵动岛切换语言时应调用 transport.setLanguage");
+      assert.equal(i18n.getLang(), "zh-CN");
+      assert.ok(topShadow.textContent.includes("权限设置"), "切回中文后灵动岛抽屉应即时重绘为中文");
+    } finally {
+      ov.destroy();
+    }
+  }
+
   i18n.syncLangFromDashboard({ pref: "zh-CN", effective: "zh-CN", supported: ["en", "zh-CN"] });
   assert.equal(i18n.getLang(), "zh-CN");
   assert.equal(i18n.t("status.pendingCount", { count: 3 }), "3 项待审批");
