@@ -12,9 +12,10 @@ import os
 import sys
 from pathlib import Path
 
+from .locales import CATALOGS
 from .settings import read_json, write_json
 
-SUPPORTED_LANGS: tuple[str, ...] = ("en", "zh-CN")
+SUPPORTED_LANGS: tuple[str, ...] = tuple(CATALOGS)
 UI_PREFS_FILENAME = "ui_prefs.json"
 
 
@@ -36,19 +37,19 @@ def _match_supported(raw: str) -> str | None:
     return None
 
 
-def normalize_lang_pref(raw: object, *, strict: bool = False) -> str:
+def normalize_lang_pref(raw: object, *, strict: bool = False, directory: Path | None = None) -> str:
     """Normalize a language preference to 'auto' or a supported locale code."""
     if raw is None:
         return "auto"
     if not isinstance(raw, str):
         if strict:
-            raise ValueError("Language must be a string.")
+            raise ValueError(t("i18n.lang_type", directory=directory))
         return "auto"
     matched = _match_supported(raw)
     if matched is not None:
         return matched
     if strict:
-        raise ValueError(f"Unsupported language: {raw!r}")
+        raise ValueError(t("i18n.unsupported_lang", directory=directory, value=raw))
     return "auto"
 
 
@@ -91,23 +92,29 @@ def resolve_lang(pref: str | None = None) -> str:
     return norm
 
 
+def _read_prefs(directory: Path) -> dict:
+    try:
+        data = read_json(Path(directory) / UI_PREFS_FILENAME, {})
+    except (ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def load_ui_lang_pref(directory: Path | None) -> str:
     """Load persisted UI language preference from <state_dir>/ui_prefs.json."""
     if directory is None:
         return "auto"
-    data = read_json(Path(directory) / UI_PREFS_FILENAME, {})
-    if not isinstance(data, dict):
+    try:
+        return normalize_lang_pref(_read_prefs(directory).get("uiLang"))
+    except OSError:
         return "auto"
-    return normalize_lang_pref(data.get("uiLang"))
 
 
 def save_ui_lang_pref(directory: Path, raw_pref: object) -> str:
     """Validate and persist UI language preference into <state_dir>/ui_prefs.json."""
-    pref = normalize_lang_pref(raw_pref, strict=True)
+    pref = normalize_lang_pref(raw_pref, strict=True, directory=directory)
     target = Path(directory) / UI_PREFS_FILENAME
-    existing = read_json(target, {})
-    if not isinstance(existing, dict):
-        existing = {}
+    existing = _read_prefs(directory)
     existing["uiLang"] = pref
     write_json(target, existing)
     return pref
@@ -121,3 +128,10 @@ def ui_language_payload(directory: Path | None) -> dict:
         "effective": resolve_lang(pref),
         "supported": list(SUPPORTED_LANGS),
     }
+
+
+def t(key: str, *, lang: str | None = None, directory: Path | None = None, **kwargs) -> str:
+    """Translate UI text, falling back to English and then to the key itself."""
+    effective = resolve_lang(lang if lang is not None else load_ui_lang_pref(directory))
+    template = CATALOGS[effective].get(key, CATALOGS["en"].get(key))
+    return key if template is None else template.format(**kwargs)

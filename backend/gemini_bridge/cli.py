@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from . import __version__
+from .i18n import t
 from .reply_cli import add_reply_arguments, submit_reply
 from .settings import port_number, read_json, state_dir, state_lock, validate_origin, write_json
 
@@ -67,17 +68,17 @@ def edit_projects(directory, args):
         if os.name == "nt":
             from .platform_files import validate_windows_path
             validate_windows_path(args.path)
-        root = workspace_root(str(args.path.expanduser().absolute()), guard, protected)
+        root = workspace_root(str(args.path.expanduser().absolute()), guard, protected, directory=directory)
         name = args.name or re.sub(r"[^a-zA-Z0-9_-]+", "-", root.name).strip("-") or "project"
         if not NAME.fullmatch(name):
-            raise ValueError("Project IDs use 1–64 letters, digits, hyphens, or underscores.")
+            raise ValueError(t("workspace.id_format", directory=directory))
         if name in projects and not args.replace:
-            raise ValueError(f"{name!r} is already registered. Pass --replace to update it.")
+            raise ValueError(t("desktop.workspace_already_registered", directory=directory, name=name))
         reset_access = name not in projects
         for other, spec in projects.items():
             other_root = Path(spec["root"])
             if other != name and (root.is_relative_to(other_root) or other_root.is_relative_to(root)):
-                raise ValueError(f"Project would overlap with {other!r}.")
+                raise ValueError(t("desktop.workspace_overlap", directory=directory, name=other))
         projects[name] = {
             "root": str(root), "instructions": [], "tasks": registered_tasks(args.tasks_file),
         }
@@ -86,7 +87,7 @@ def edit_projects(directory, args):
     else:
         name = args.name
         if name not in projects:
-            raise ValueError(f"Unknown project {name!r}.")
+            raise ValueError(t("workspace.not_found", directory=directory, project_id=name))
         reset_access = True
         del projects[name]
         if registry["default"] == name:
@@ -100,7 +101,7 @@ def edit_projects(directory, args):
             with store.tx() as db:
                 revoke_workspace_access(store, db, name)
         except sqlite3.Error as exc:
-            raise ValueError(f"Cannot revoke permissions for {name!r}: {exc}") from exc
+            raise ValueError(t("desktop.workspace_revoke_failed", directory=directory, name=name, detail=exc)) from exc
     write_json(directory / "projects.json", registry)
     return name
 
@@ -153,11 +154,11 @@ def stop_tunnel_process(proc):
             proc.wait()
 
 
-def start_quick_tunnel_process(port, *, stop_event=None):
+def start_quick_tunnel_process(port, *, stop_event=None, directory=None):
     """静默启动 Cloudflare Quick Tunnel，返回 (origin_url, proc)。"""
     executable = _find_cloudflared()
     if executable is None:
-        raise ValueError("未找到 cloudflared，请先安装并加入 PATH。")
+        raise ValueError(t("desktop.missing_cloudflared", directory=directory))
     proc = subprocess.Popen(
         [executable, "tunnel", "--no-autoupdate", "--config", os.devnull,
          "--url", f"http://127.0.0.1:{port}", *quick_tunnel_protocol_args()],
@@ -186,10 +187,10 @@ def start_quick_tunnel_process(port, *, stop_event=None):
         deadline = time.monotonic() + 45
         while True:
             if stop_event is not None and stop_event.is_set():
-                raise InterruptedError("Quick Tunnel startup cancelled.")
+                raise InterruptedError(t("desktop.quick_tunnel_cancelled", directory=directory))
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise ValueError("等待 Cloudflare 临时隧道地址超时，请检查网络连接后重试。")
+                raise ValueError(t("desktop.quick_tunnel_timeout", directory=directory))
             try:
                 url, error = result.get(timeout=min(remaining, 0.1) if stop_event is not None else remaining)
                 break
@@ -197,27 +198,25 @@ def start_quick_tunnel_process(port, *, stop_event=None):
                 continue
         if error is not None:
             if "429" in error or "Too Many Requests" in error:
-                raise ValueError(
-                    "Cloudflare 免费临时隧道申请过于频繁（HTTP 429 限流），请等待 15–30 秒后重试，或在高级选项配置固定隧道 Token。"
-                )
-            raise ValueError("cloudflared 未返回隧道地址：" + error.strip())
+                raise ValueError(t("desktop.quick_tunnel_rate_limit", directory=directory))
+            raise ValueError(t("desktop.quick_tunnel_no_url", directory=directory, detail=error.strip()))
         return url, proc
     except BaseException:
         stop_tunnel_process(proc)
         raise
 
 
-def start_named_tunnel_process(token, origin, port):
+def start_named_tunnel_process(token, origin, port, *, directory=None):
     """静默启动 Cloudflare Named Tunnel，返回 (validated_origin, proc)。"""
     cleaned_token = (token or "").strip()
     if not cleaned_token:
-        raise ValueError("Named Tunnel 需要提供非空的 --tunnel-token（或 GEMINI_BRIDGE_TUNNEL_TOKEN）。")
+        raise ValueError(t("desktop.named_tunnel_missing_token", directory=directory))
     validated = validate_origin(origin, port)
     if not validated.startswith("https://"):
-        raise ValueError("使用 --tunnel-token 固定隧道时，必须同时指定 --origin https://<你的域名>。")
+        raise ValueError(t("desktop.named_tunnel_missing_origin", directory=directory))
     executable = _find_cloudflared()
     if executable is None:
-        raise ValueError("未找到 cloudflared，请先安装并加入 PATH（Windows 可运行 winget install Cloudflare.cloudflared）。")
+        raise ValueError(t("desktop.named_tunnel_missing_cloudflared", directory=directory))
     env = os.environ.copy()
     env["TUNNEL_TOKEN"] = cleaned_token
     proc = subprocess.Popen(
@@ -242,7 +241,9 @@ def start_named_tunnel_process(token, origin, port):
         for _ in range(15):
             if proc.poll() is not None:
                 detail = tail[-500:].decode(errors="replace").strip()
-                raise ValueError("cloudflared Named Tunnel 启动失败：" + (detail or f"exit {proc.returncode}"))
+                if not detail:
+                    detail = t("desktop.named_tunnel_exit_code", directory=directory, code=proc.returncode)
+                raise ValueError(t("desktop.named_tunnel_failed", directory=directory, detail=detail))
             deadline.wait(0.1)
         return validated, proc
     except BaseException:

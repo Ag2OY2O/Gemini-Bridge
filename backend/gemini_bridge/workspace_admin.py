@@ -9,6 +9,7 @@ import re
 import secrets
 import socket
 
+from .i18n import t
 from .path_reveal import RevealError, resolve_target
 
 LIMIT = 8192
@@ -22,9 +23,9 @@ class WorkspaceError(ValueError):
         self.code = code
 
 
-def workspace_root(value, guard, protected):
+def workspace_root(value, guard, protected, *, directory=None):
     if not isinstance(value, str) or not Path(value).is_absolute() or "\0" in value or len(value) > 4096:
-        raise WorkspaceError("invalid_path", "请输入本机已有目录的绝对路径。")
+        raise WorkspaceError("invalid_path", t("workspace.absolute_path", directory=directory))
     try:
         root = guard(value)
         suitable = root.is_dir() and root != Path(root.anchor) and not Path.home().is_relative_to(root)
@@ -32,30 +33,34 @@ def workspace_root(value, guard, protected):
             return root
     except (OSError, ValueError, RuntimeError):
         pass
-    raise WorkspaceError("invalid_path", "目录不存在、不可访问或属于受保护的位置。")
+    raise WorkspaceError("invalid_path", t("workspace.unsuitable_directory", directory=directory))
 
 
 def revoke_workspace_access(store, db, project_id):
     rows = db.execute(
         "SELECT * FROM approvals WHERE project=? AND status IN ('pending','approved')", (project_id,)
     ).fetchall()
-    for row in rows:
-        store.finish(db, row, "stale", "工作区已从白名单移除。")
+    if rows:
+        reason = t("workspace.access_revoked", directory=Path(store.path).parent)
+        for row in rows:
+            store.finish(db, row, "stale", reason)
     db.execute("DELETE FROM policies WHERE project=?", (project_id,))
 
 
-def native_add(catalog, request):
-    return native_workspace_request(catalog, {k: request[k] for k in ("path", "name", "makeDefault") if k in request})
+def native_add(catalog, request, *, directory=None):
+    message = {k: request[k] for k in ("path", "name", "makeDefault") if k in request}
+    return native_workspace_request(catalog, message, directory=directory)
 
 
-def native_remove(catalog, request):
-    return native_workspace_request(catalog, {"op": "projects.remove", "projectId": request["projectId"]})
+def native_remove(catalog, request, *, directory=None):
+    message = {"op": "projects.remove", "projectId": request["projectId"]}
+    return native_workspace_request(catalog, message, directory=directory)
 
 
-def native_workspace_request(catalog, message):
+def native_workspace_request(catalog, message, *, directory=None):
     endpoint = catalog.get("workspaceEndpoint")
     if not endpoint:
-        raise WorkspaceError("unavailable", "请更新并启动本机助手。")
+        raise WorkspaceError("unavailable", t("workspace.update_helper", directory=directory))
     message["key"] = endpoint["key"]
     with socket.create_connection(("127.0.0.1", endpoint["port"]), timeout=8) as sock:
         sock.sendall(json.dumps(message, ensure_ascii=False).encode() + b"\n")
@@ -63,7 +68,7 @@ def native_workspace_request(catalog, message):
             try:
                 reply = json.loads(stream.readline(LIMIT + 1))
             except (ValueError, UnicodeError):
-                raise WorkspaceError("unavailable", "本机助手连接已变化，请刷新后重试。") from None
+                raise WorkspaceError("unavailable", t("workspace.connection_changed", directory=directory)) from None
     if "error" in reply:
         raise WorkspaceError(**reply["error"])
     return reply["data"]
@@ -73,6 +78,7 @@ class WorkspaceAdmin:
     def __init__(self, projects, store, instance, registry, write_json, *, overlay=None, on_default=None, account_access=None):
         self.projects = projects
         self.store = store
+        self.directory = Path(store.path).parent
         self.instance = instance
         self.registry = registry
         self.overlay = overlay
@@ -123,12 +129,12 @@ class WorkspaceAdmin:
                 elif action == "projects.add":
                     fields, required_key = {"path", "name", "makeDefault"}, "path"
                 else:
-                    raise WorkspaceError("invalid_request", "本机请求参数有误。")
+                    raise WorkspaceError("invalid_request", t("workspace.invalid_request", directory=self.directory))
                 if required_key not in request or set(request) - fields:
-                    raise WorkspaceError("invalid_request", "本机请求参数有误。")
+                    raise WorkspaceError("invalid_request", t("workspace.invalid_request", directory=self.directory))
                 async with self.lock:
                     if not self.running:
-                        raise WorkspaceError("unavailable", "本机助手正在关闭。")
+                        raise WorkspaceError("unavailable", t("workspace.shutting_down", directory=self.directory))
                     if action == "path.reveal":
                         data = await asyncio.to_thread(self.resolve_reveal, request)
                     elif action == "projects.remove":
@@ -143,7 +149,8 @@ class WorkspaceAdmin:
                 return
             except Exception:
                 log.exception("Workspace registration failed")
-                result = {"error": {"code": "unavailable", "message": "保存工作区失败，请检查本机助手。"}}
+                message = t("workspace.save_failed", directory=self.directory)
+                result = {"error": {"code": "unavailable", "message": message}}
             writer.write(json.dumps(result, ensure_ascii=False).encode() + b"\n")
             await writer.drain()
         finally:
@@ -152,13 +159,14 @@ class WorkspaceAdmin:
 
     def resolve_reveal(self, request):
         account_access = self.account_access is not None and self.account_access()
-        return resolve_target(request["path"], request.get("projectId"), self.projects, account_access=account_access)
+        return resolve_target(request["path"], request.get("projectId"), self.projects,
+                              account_access=account_access, directory=self.directory)
 
     def _persist_projects(self, current, entries, default, *, on_tx=None, remove_base_check=None):
         updated = dict(current, projects=entries, default=default)
         disk = json.loads(self.registry.read_text(encoding="utf-8"))
         if remove_base_check and self.overlay is not None and remove_base_check in disk["projects"]:
-            raise WorkspaceError("project_conflict", "基础配置中的工作区请通过命令行移除。")
+            raise WorkspaceError("project_conflict", t("workspace.base_workspace", directory=self.directory))
         target = self.registry
         output = updated
         if self.overlay is not None:
@@ -169,7 +177,7 @@ class WorkspaceAdmin:
             disk = dict(disk, projects=disk["projects"] | extra.get("projects", {}),
                         default=extra.get("default") or disk["default"])
         if disk != current and disk != updated:
-            raise WorkspaceError("project_conflict", "磁盘上的项目配置已另行修改，请先重载本机助手。")
+            raise WorkspaceError("project_conflict", t("workspace.config_changed", directory=self.directory))
         if disk != updated:
             self.write_json(target, output)
         with self.store.tx() as db:
@@ -180,10 +188,10 @@ class WorkspaceAdmin:
 
     def add(self, path, name="", make_default=False):
         if type(make_default) is not bool:
-            raise WorkspaceError("invalid_request", "默认目录选项必须是布尔值。")
+            raise WorkspaceError("invalid_request", t("workspace.default_boolean", directory=self.directory))
         if not isinstance(name, str) or (name and not NAME.fullmatch(name)):
-            raise WorkspaceError("invalid_name", "工作区简称限 1–64 个英文字母、数字、连字符或下划线。")
-        root = workspace_root(path, self.projects.guard, self.projects.protected)
+            raise WorkspaceError("invalid_name", t("workspace.id_format", directory=self.directory))
+        root = workspace_root(path, self.projects.guard, self.projects.protected, directory=self.directory)
         current = self.projects.config
         entries = dict(current["projects"])
         existing = next((k for k,v in entries.items() if Path(v["root"]) == root), None)
@@ -193,7 +201,7 @@ class WorkspaceAdmin:
             name = name or re.sub(r"[^a-zA-Z0-9_-]+", "-", root.name).strip("-")[:64]
             name = name or "project-" + hashlib.sha256(str(root).encode()).hexdigest()[:8]
             if len(entries) >= 64 or name in entries:
-                raise WorkspaceError("project_conflict", "简称已占用或工作区列表已满。")
+                raise WorkspaceError("project_conflict", t("workspace.id_conflict", directory=self.directory))
             def checkouts(directory):
                 trees = self.projects.checkouts(directory) if (directory / ".git").exists() else ()
                 return {directory, *trees}
@@ -201,7 +209,7 @@ class WorkspaceAdmin:
             for entry in entries.values():
                 old_roots = checkouts(Path(entry["root"]))
                 if any(a.is_relative_to(b) or b.is_relative_to(a) for a in new_roots for b in old_roots):
-                    raise WorkspaceError("project_conflict", "工作区与已有目录重叠。")
+                    raise WorkspaceError("project_conflict", t("workspace.overlap", directory=self.directory))
             entries[name] = {"root": str(root), "instructions": [], "tasks": {}}
         default = name if make_default or current["default"] is None else current["default"]
 
@@ -217,11 +225,12 @@ class WorkspaceAdmin:
     def remove(self, project_id):
         """从已登记工作区列表中移除指定项目（不删除磁盘上的任何真实目录与文件）。"""
         if not isinstance(project_id, str) or not NAME.fullmatch(project_id):
-            raise WorkspaceError("invalid_name", "工作区名称格式无效。")
+            raise WorkspaceError("invalid_name", t("workspace.invalid_id", directory=self.directory))
         current = self.projects.config
         entries = dict(current["projects"])
         if project_id not in entries:
-            raise WorkspaceError("not_found", f"工作区「{project_id}」不存在或已被移除。")
+            message = t("workspace.not_found", directory=self.directory, project_id=project_id)
+            raise WorkspaceError("not_found", message)
         del entries[project_id]
         default = next(iter(entries), None) if current.get("default") == project_id else current.get("default")
 

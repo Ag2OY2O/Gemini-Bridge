@@ -7,6 +7,8 @@ import stat
 import subprocess
 import sys
 
+from .i18n import t
+
 
 class RevealError(ValueError):
     def __init__(self, code, message):
@@ -14,43 +16,43 @@ class RevealError(ValueError):
         self.code = code
 
 
-def resolve_target(value, project_id, projects, *, account_access=False):
+def resolve_target(value, project_id, projects, *, account_access=False, directory=None):
     if (not isinstance(value, str) or not value.strip() or len(value) > 4096
             or any(ord(char) < 32 for char in value) or value.startswith(("//", "\\"))):
-        raise RevealError("invalid_path", "请输入有效的本机路径。")
+        raise RevealError("invalid_path", t("reveal.invalid_path", directory=directory))
     if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", value):
         if os.name != "nt" or not re.match(r"^[A-Za-z]:[\\/]", value):
-            raise RevealError("invalid_path", "只支持本机路径，不支持网址或驱动器相对路径。")
+            raise RevealError("invalid_path", t("reveal.local_only", directory=directory))
     if os.name != "nt" and PureWindowsPath(value).drive:
-        raise RevealError("invalid_path", "路径与本机操作系统不匹配。")
+        raise RevealError("invalid_path", t("reveal.os_mismatch", directory=directory))
     registry = projects.config
     entries = registry["projects"]
     if project_id is not None and (not isinstance(project_id, str) or project_id not in entries):
-        raise RevealError("invalid_path", "所选工作区不存在，请刷新。")
+        raise RevealError("invalid_path", t("reveal.invalid_workspace", directory=directory))
     def _resolve_in_root(raw_path, root_path):
         candidate_path = root_path / raw_path if root_path is not None else raw_path
         try:
             resolved = projects.guard(str(candidate_path))
         except (ValueError, OSError, RuntimeError) as exc:
-            raise RevealError("invalid_path", "路径无效或属于受保护的位置。") from exc
+            raise RevealError("invalid_path", t("reveal.protected_path", directory=directory)) from exc
         if any(resolved.is_relative_to(p) for p in private):
-            raise RevealError("invalid_path", "此位置含有本机配置或凭据。")
+            raise RevealError("invalid_path", t("reveal.credentials", directory=directory))
         if not account_access:
             roots = [root_path] if root_path is not None else [Path(entry["root"]) for entry in entries.values()]
             if not any(resolved.is_relative_to(root) for root in roots):
-                raise RevealError("outside_workspace", "路径不在已登记的工作区内。")
+                raise RevealError("outside_workspace", t("reveal.outside_workspace", directory=directory))
         try:
             st_mode = resolved.stat().st_mode
         except (FileNotFoundError, NotADirectoryError) as exc:
-            raise RevealError("not_found", "本机找不到该文件或目录。") from exc
+            raise RevealError("not_found", t("reveal.not_found", directory=directory)) from exc
         except OSError as exc:
-            raise RevealError("invalid_path", "本机无法访问该位置。") from exc
+            raise RevealError("invalid_path", t("reveal.inaccessible", directory=directory)) from exc
         if stat.S_ISREG(st_mode):
             kind = "file"
         elif stat.S_ISDIR(st_mode):
             kind = "directory"
         else:
-            raise RevealError("invalid_path", "只支持普通文件和目录。")
+            raise RevealError("invalid_path", t("reveal.regular_only", directory=directory))
         return {"path": str(resolved), "kind": kind}
 
     home = Path.home()
@@ -64,7 +66,7 @@ def resolve_target(value, project_id, projects, *, account_access=False):
     primary_id = project_id or registry["default"]
     entry = entries.get(primary_id)
     if not entry:
-        raise RevealError("outside_workspace", "请先选择工作区。")
+        raise RevealError("outside_workspace", t("reveal.select_workspace", directory=directory))
     try:
         return _resolve_in_root(path, Path(entry["root"]))
     except RevealError as primary_err:
@@ -82,7 +84,7 @@ def resolve_target(value, project_id, projects, *, account_access=False):
         if len(matches) == 1:
             return matches[0]
         if len(matches) > 1:
-            raise RevealError("not_found", "多个工作区均存在该相对路径，请先切换对应工作区。") from primary_err
+            raise RevealError("not_found", t("reveal.ambiguous_path", directory=directory)) from primary_err
         raise
 
 
@@ -93,7 +95,7 @@ def desktop_available():
             and bool(shutil.which("gdbus") or shutil.which("xdg-open")))
 
 
-def reveal_windows(path, kind):
+def reveal_windows(path, kind, *, directory=None):
     # Keep paths as Unicode Shell objects/strings. Explorer's command-line
     # parser also splits on commas in otherwise unquoted filenames.
     import pythoncom
@@ -113,24 +115,24 @@ def reveal_windows(path, kind):
         finally:
             pythoncom.CoUninitialize()
     except (pywintypes.com_error, pywintypes.error, OSError) as exc:
-        raise RevealError("unavailable", "Windows 资源管理器未能定位该路径。") from exc
+        raise RevealError("unavailable", t("reveal.windows_explorer", directory=directory)) from exc
 
 
-def show_target(data):
+def show_target(data, *, directory=None):
     if not desktop_available():
-        raise RevealError("unavailable", "当前本机桌面没有可用的文件管理器。")
+        raise RevealError("unavailable", t("reveal.no_manager", directory=directory))
     path = Path(data["path"])
     kind = data["kind"]
     # Recheck the canonical path and kind after crossing the service boundary.
     try:
         mode = path.lstat().st_mode
         if path.resolve(strict=True) != path or not (stat.S_ISREG(mode) if kind == "file" else stat.S_ISDIR(mode)):
-            raise RevealError("invalid_path", "路径已变化，请重新定位。")
+            raise RevealError("invalid_path", t("reveal.path_changed", directory=directory))
     except FileNotFoundError as exc:
-        raise RevealError("not_found", "文件或目录已移走。") from exc
+        raise RevealError("not_found", t("reveal.file_moved", directory=directory)) from exc
     quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if sys.platform == "win32":
-        reveal_windows(path, kind)
+        reveal_windows(path, kind, directory=directory)
     else:
         delivered = False
         if bus := shutil.which("gdbus"):
@@ -147,7 +149,7 @@ def show_target(data):
         if not delivered:
             opener = shutil.which("xdg-open")
             if not opener:
-                raise RevealError("unavailable", "桌面文件管理器未响应。")
+                raise RevealError("unavailable", t("reveal.manager_no_response", directory=directory))
             folder = path.parent if kind == "file" else path
             subprocess.Popen([opener, str(folder) + "/."], start_new_session=True, **quiet)
     return dict(data, revealed=True)

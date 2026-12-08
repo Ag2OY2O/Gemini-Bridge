@@ -16,6 +16,8 @@ from typing import Annotated
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import Field
 
+from .i18n import load_ui_lang_pref, resolve_lang, t
+
 WINDOW_SCREENSHOT = "window_screenshot"
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
 DOWNLOAD_TTL = 900
@@ -41,7 +43,7 @@ def _window_identity(hwnd, title):
     return hwnd, thread_id, pid, win32gui.GetClassName(hwnd)
 
 
-def find_window(title):
+def find_window(title, *, lang=None):
     import pywintypes
     import win32gui
 
@@ -58,11 +60,11 @@ def find_window(title):
 
     win32gui.EnumWindows(visit, None)
     if len(matches) != 1:
-        raise ValueError("请提供唯一且未最小化的可见顶层窗口的完整标题。")
+        raise ValueError(t("screenshot.window_required", lang=lang))
     return matches[0]
 
 
-def _capture(title, identity):
+def _capture(title, identity, *, lang=None):
     import win32con
     import win32gui
     import win32ui
@@ -75,16 +77,16 @@ def _capture(title, identity):
     set_dpi(-4)
 
     hwnd = identity[0]
-    if find_window(title) != identity:
-        raise ValueError("窗口已变化，请重新申请截图。")
+    if find_window(title, lang=lang) != identity:
+        raise ValueError(t("screenshot.window_changed", lang=lang))
     left, top, right, bottom = win32gui.GetWindowRect(hwnd)
     width, height = right - left, bottom - top
     if not (0 < width <= 8192 and 0 < height <= 8192 and width * height <= 36_000_000):
-        raise ValueError("窗口尺寸不支持截图。")
+        raise ValueError(t("screenshot.unsupported_size", lang=lang))
 
     screen_handle = win32gui.GetDC(0)
     if not screen_handle:
-        raise OSError("当前 Windows 会话无法创建绘图设备。")
+        raise OSError(t("screenshot.no_device_context", lang=lang))
     source_dc = memory_dc = bitmap = previous = None
     try:
         # 仅使用屏幕设备创建兼容位图，像素由目标窗口渲染。
@@ -99,14 +101,14 @@ def _capture(title, identity):
         print_window.restype = wintypes.BOOL
         print("print_window", file=sys.stderr, flush=True)
         if not print_window(hwnd, memory_dc.GetSafeHdc(), 2):
-            raise OSError("该窗口未能渲染截图。")
+            raise OSError(t("screenshot.cannot_render", lang=lang))
         print("encode_png", file=sys.stderr, flush=True)
-        if find_window(title) != identity:
-            raise ValueError("窗口在截图期间发生变化。")
+        if find_window(title, lang=lang) != identity:
+            raise ValueError(t("screenshot.changed_during_capture", lang=lang))
         pixels = bitmap.GetBitmapBits(True)
         stride = (width * 4 + 3) & ~3
         if len(pixels) != stride * height:
-            raise OSError("Windows 返回了不支持的位图格式。")
+            raise OSError(t("screenshot.unsupported_bitmap", lang=lang))
     finally:
         if previous is not None:
             memory_dc.SelectObject(previous)
@@ -119,19 +121,19 @@ def _capture(title, identity):
     # GetBitmapBits 返回的设备相关位图行按从上到下排列。
     image = Image.frombytes("RGB", (width, height), pixels, "raw", "BGRX", stride, 1)
     if not image.getbbox():
-        raise OSError("窗口返回了全黑画面，可能不支持此截图方式。")
+        raise OSError(t("screenshot.black_image", lang=lang))
     for limit in (1920, 1280, 960):
         image.thumbnail((limit, limit))
         output = io.BytesIO()
         image.save(output, format="PNG", compress_level=1)
         if output.tell() <= MAX_IMAGE_BYTES:
             return output.getvalue()
-    raise OSError("窗口截图超过大小限制。")
+    raise OSError(t("screenshot.image_too_large", lang=lang))
 
 
-def capture_window(title, identity):
+def capture_window(title, identity, *, lang=None):
     # 每次启动独立进程，超时可终止 PrintWindow。只重试一次，并重新验证同一窗口。
-    command = [sys.executable, "-m", __name__, json.dumps([title, identity])]
+    command = [sys.executable, "-m", __name__, json.dumps([title, identity, lang])]
     for attempt in range(2):
         try:
             result = subprocess.run(
@@ -143,16 +145,16 @@ def capture_window(title, identity):
                 continue
             stages = (exc.stderr or b"").splitlines()
             if b"encode_png" in stages:
-                detail = "PNG 编码未完成"
+                detail = t("screenshot.timeout_encode", lang=lang)
             elif b"print_window" in stages:
-                detail = "目标窗口未响应 Windows PrintWindow"
+                detail = t("screenshot.timeout_render", lang=lang)
             else:
-                detail = "截图进程未完成初始化"
-            raise TimeoutError(f"连续两次截图超时，每次 {CAPTURE_TIMEOUT} 秒。{detail}。") from exc
+                detail = t("screenshot.timeout_init", lang=lang)
+            raise TimeoutError(t("screenshot.timeout", lang=lang, seconds=CAPTURE_TIMEOUT, detail=detail)) from exc
         if result.returncode or not result.stdout.startswith(b"\x89PNG\r\n\x1a\n"):
             lines = result.stderr.decode("utf-8", "replace").splitlines()
             error = next((line for line in reversed(lines) if line not in {"print_window", "encode_png"}), "")
-            raise OSError(error[:400] or "无法截取该窗口。")
+            raise OSError(error[:400] or t("screenshot.cannot_capture", lang=lang))
         return result.stdout
 
 
@@ -181,7 +183,8 @@ def register_window_screenshot(ctx):
         """截取指定 Windows 窗口并返回文件信息。Pass screenshot_path directly to read_image. If pending, get the path from approval_status after approval."""
         cid, scope, _ = ctx.current_call()
         await asyncio.to_thread(cleanup)
-        data = await asyncio.to_thread(capture_window, window_title, scope.window_identity)
+        lang = resolve_lang(load_ui_lang_pref(ctx.state))
+        data = await asyncio.to_thread(capture_window, window_title, scope.window_identity, lang=lang)
         output.mkdir(mode=0o700, parents=True, exist_ok=True)
         target = output / f"window-upright-{uuid.uuid4().hex}.png"
         await asyncio.to_thread(ctx.write_bytes, target, data, False)
@@ -204,26 +207,33 @@ def register_window_screenshot(ctx):
     def resolve(resolver, cid, action, args):
         project, _, _ = resolver.projects.select(args.get("project"))
         title = args["window_title"]
-        identity = find_window(title)
+        identity = find_window(title, lang=resolver.store.language())
+        # Preserve the old fingerprint for approvals queued before localization.
         return Scope(project, ("read",), [], f"截取 Windows 窗口「{title}」并将图片返回给 Gemini。",
-                     window_identity=identity)
+                     window_identity=identity, impact_key="screenshot.impact", impact_args={"title": title})
 
     def resolve_image(resolver, cid, action, args):
         path = Path(args["path"])
         if path.parent != output or not re.fullmatch(r"window-upright-[0-9a-f]{32}[.]png", path.name):
             target = resolver.projects.file_path(args["path"])
-            return resolver.target_scope(None, ("read",), [target], action)
+            return resolver.target_scope(
+                None, ("read",), [target], action, impact_key="approval.impact.read_image",
+            )
         with resolver.store.tx() as db:
             capture = db.execute(
                 "SELECT project FROM window_captures WHERE path=? AND cid=? AND expires>?",
                 (str(output / path.name), cid, time.time()),
             ).fetchone()
         if not capture:
-            raise PermissionError("截图已过期或不属于当前连接，请重新截图。")
-        if path.resolve(strict=True) != path:
-            raise PermissionError("截图文件或目录已变化，请重新截图。")
+            raise PermissionError(t("screenshot.expired_or_wrong_connection", directory=resolver.store.directory))
+        try:
+            current = path.resolve(strict=True)
+        except FileNotFoundError as exc:
+            raise FileNotFoundError(t("screenshot.path_changed", directory=resolver.store.directory)) from exc
+        if current != path:
+            raise PermissionError(t("screenshot.path_changed", directory=resolver.store.directory))
         project, _, _ = resolver.projects.select(capture["project"])
-        return Scope(project, ("read",), [str(output / path.name)], action)
+        return Scope(project, ("read",), [str(output / path.name)], action, impact_key="approval.impact.read_image")
 
     ctx.register_tools({"read_image"}, resolve_image)
     ctx.register_tools({WINDOW_SCREENSHOT}, resolve, protects_publish={WINDOW_SCREENSHOT})
@@ -233,8 +243,8 @@ def register_window_screenshot(ctx):
 
 if __name__ == "__main__":
     try:
-        title, identity = json.loads(sys.argv[1])
-        sys.stdout.buffer.write(_capture(title, tuple(identity)))
+        title, identity, lang = json.loads(sys.argv[1])
+        sys.stdout.buffer.write(_capture(title, tuple(identity), lang=lang))
     except (OSError, ValueError) as error:
         sys.stderr.buffer.write(str(error).encode("utf-8"))
         sys.exit(1)
