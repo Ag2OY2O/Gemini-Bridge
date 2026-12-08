@@ -1,6 +1,8 @@
 // 纯 DOM 安全渲染函数（全部使用 textContent / createElement，杜绝 diff 与日志注入风险）
 // 通用核心版本：零硬编码插件条目，按后端 dashboard.plugins 动态渲染可选插件权限分组。
 
+import { getLang, t } from "./i18n.js";
+
 export function describePolicySummary(rawPolicy, project, installedPlugins = []) {
   let policy = rawPolicy;
   if (typeof policy === "string" && policy) {
@@ -225,11 +227,14 @@ const HIGH_RISK_CORE = new Set([
 
 export function formatAction(action, actionLabel = "") {
   if (actionLabel) return String(actionLabel);
-  if (!action) return "未知操作";
+  if (!action) return t("action.unknown");
+  const key = `action.${action}`;
+  const localized = t(key);
+  if (localized !== key) return localized;
   if (CORE_ACTION_LABELS[action]) return CORE_ACTION_LABELS[action];
   if (KNOWN_PLUGIN_ACTION_LABELS[action]) return KNOWN_PLUGIN_ACTION_LABELS[action];
-  if (action.startsWith("task:")) return `预设任务 · ${action.slice(5)}`;
-  if (action.startsWith("plugin:")) return `插件操作 · ${action.slice(7)}`;
+  if (action.startsWith("task:")) return t("action.taskPrefix", { name: action.slice(5) });
+  if (action.startsWith("plugin:")) return t("action.pluginPrefix", { name: action.slice(7) });
   return action;
 }
 

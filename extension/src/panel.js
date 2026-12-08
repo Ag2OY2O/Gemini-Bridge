@@ -21,11 +21,22 @@ import {
   rotateSecretUrl,
   saveProjectPolicy,
   setAlwaysOnTop,
+  setLanguage,
   setPreviewScenario,
   startDesktopService,
   stopCall,
   stopDesktopService,
 } from "./client.js";
+import {
+  applyDomI18n,
+  getLang,
+  getLangPref,
+  loadCachedLangPref,
+  onLangChange,
+  setLangPref,
+  syncLangFromDashboard,
+  t,
+} from "./i18n.js";
 import {
   formatRemaining,
   renderActivityPanel,
@@ -39,6 +50,18 @@ const $ = (id) => document.getElementById(id);
 const TABS = ["approvals", "permissions", "overview", "activity"];
 const THEME_CYCLE = ["auto", "light", "dark"];
 const THEME_LABELS = { auto: "自动", light: "浅色", dark: "深色" };
+const LANG_CYCLE = ["auto", "en", "zh-CN"];
+
+function renderLangButton() {
+  const btn = $("lang-toggle");
+  const label = $("lang-label");
+  if (!btn || !label) return;
+  const pref = getLangPref();
+  const shortText = t(`lang.short.${pref}`);
+  const currentName = pref === "auto" ? `${t("lang.auto")} (${t(`lang.short.${getLang()}`)})` : pref === "en" ? "English" : "简体中文";
+  label.textContent = shortText;
+  btn.title = t("lang.toggleTitle", { current: currentName });
+}
 
 const state = {
   activeTab: "approvals",
@@ -1069,6 +1092,9 @@ async function refreshAll(resetDraft = false, silent = false) {
       if (typeof deskInfo.alwaysOnTop === "boolean") state.alwaysOnTop = deskInfo.alwaysOnTop;
       syncDesktopFormFromInfo(deskInfo, false);
     }
+    if (dash?.uiLanguage) {
+      syncLangFromDashboard(dash.uiLanguage);
+    }
     state.dashboard = dash;
     state.transportError = null;
     state.transportCode = null;
@@ -1179,6 +1205,36 @@ function setupControls() {
     const idx = THEME_CYCLE.indexOf(state.theme);
     const next = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
     applyTheme(next);
+  });
+
+  $("lang-toggle")?.addEventListener("click", async () => {
+    const idx = LANG_CYCLE.indexOf(getLangPref());
+    const next = LANG_CYCLE[(idx + 1) % LANG_CYCLE.length];
+    setLangPref(next);
+    applyDomI18n();
+    renderLangButton();
+    renderAll();
+    const currentName = next === "auto" ? t("lang.auto") : next === "en" ? "English" : "简体中文";
+    try {
+      const res = await setLanguage(next);
+      if (res?.uiLanguage) syncLangFromDashboard(res.uiLanguage);
+      applyDomI18n();
+      renderLangButton();
+      renderAll();
+      showToast(t("lang.saved", { current: currentName }));
+    } catch (err) {
+      showToast(err?.message || t("lang.saveFailed"), "error");
+    }
+  });
+
+  onLangChange(() => {
+    applyDomI18n();
+    renderLangButton();
+    renderAll();
+  });
+  loadCachedLangPref().then(() => {
+    applyDomI18n();
+    renderLangButton();
   });
 
   $("refresh-btn").addEventListener("click", () => refreshAll(false));
