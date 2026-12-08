@@ -170,7 +170,7 @@ def register_window_screenshot(ctx):
             try:
                 if path.stat().st_mtime < cutoff:
                     path.unlink(missing_ok=True)
-            except FileNotFoundError:
+            except OSError:
                 continue
 
     @ctx.mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True))
@@ -180,6 +180,7 @@ def register_window_screenshot(ctx):
     ) -> CallToolResult:
         """截取指定 Windows 窗口并返回文件信息。Pass screenshot_path directly to read_image. If pending, get the path from approval_status after approval."""
         cid, scope, _ = ctx.current_call()
+        await asyncio.to_thread(cleanup)
         data = await asyncio.to_thread(capture_window, window_title, scope.window_identity)
         output.mkdir(mode=0o700, parents=True, exist_ok=True)
         target = output / f"window-upright-{uuid.uuid4().hex}.png"

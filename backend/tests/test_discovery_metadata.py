@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from gemini_bridge.service import SERVER_INSTRUCTIONS, build_app
+from gemini_bridge.service import SERVER_INSTRUCTIONS, build_app, server_instructions
 from gemini_bridge.permission_engine import ProtectedMCP
 
 
@@ -47,6 +47,7 @@ class DiscoveryMetadataTests(unittest.TestCase):
 
             for keyword in ("local code", "本地代码", "本机项目目录", "file_access_scope", "cloud sandbox", "inline backticks", "file manager"):
                 self.assertIn(keyword, mcp.instructions)
+            self.assertEqual("window_screenshot" in mcp.instructions, sys.platform == "win32")
 
             async def verify_protocol():
                 async with create_connected_server_and_client_session(mcp._mcp_server) as session:
@@ -82,6 +83,15 @@ class DiscoveryMetadataTests(unittest.TestCase):
                 desc = tools[name].description or ""
                 for phrase in phrases:
                     self.assertIn(phrase, desc, f"Tool {name} missing phrase {phrase!r}")
+
+    def test_windows_screenshot_instructions_are_win32_only(self):
+        win_text = server_instructions("win32")
+        self.assertIn("window_screenshot", win_text)
+        self.assertIn("pass its screenshot_path directly to read_image", win_text)
+        for non_win in ("linux", "darwin"):
+            other_text = server_instructions(non_win)
+            self.assertNotIn("window_screenshot", other_text)
+            self.assertIn("file_access_scope", other_text)
 
     def test_skill_template_exists_and_uses_safe_phrasing(self):
         repo_root = Path(__file__).resolve().parents[2]
