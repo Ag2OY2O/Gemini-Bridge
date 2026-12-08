@@ -144,11 +144,11 @@ function applyTheme(theme) {
   } else {
     document.documentElement.setAttribute("data-theme", theme);
   }
-  const label = THEME_LABELS[theme] ?? "自动";
+  const label = t(`theme.${theme}`);
   const btn = $("theme-toggle");
   if (btn) {
-    btn.title = `切换深浅色主题（当前：${label}）`;
-    btn.setAttribute("aria-label", `切换深浅色主题，当前${label}`);
+    btn.title = t("topbar.themeTitle", { theme: label });
+    btn.setAttribute("aria-label", t("topbar.themeTitle", { theme: label }));
   }
   const icon = $("theme-icon");
   if (icon) {
@@ -321,7 +321,7 @@ function updateHeaderAndBanners() {
 
   if (state.transportError) {
     pill.dataset.state = "error";
-    label.textContent = "未连接";
+    label.textContent = t("panel.disconnected");
     banner.hidden = true;
     callout.hidden = true;
     badge.hidden = true;
@@ -330,7 +330,7 @@ function updateHeaderAndBanners() {
 
   if (!state.dashboard) {
     pill.dataset.state = "loading";
-    label.textContent = "检测中";
+    label.textContent = t("topbar.checking");
     banner.hidden = true;
     callout.hidden = true;
     badge.hidden = true;
@@ -339,13 +339,13 @@ function updateHeaderAndBanners() {
 
   const ready = state.dashboard.service?.state === "ready";
   pill.dataset.state = ready ? "ready" : "offline";
-  label.textContent = ready ? "在线" : "离线";
+  label.textContent = ready ? t("panel.online") : t("panel.offline");
 
   if (!ready) {
     banner.hidden = true;
   } else if (state.dashboard.enforcement === "not_installed") {
     banner.dataset.tone = "warn";
-    banner.textContent = "本机权限拦截尚未接入，当前仅只读展示。";
+    banner.textContent = t("panel.readonlyBanner");
     banner.hidden = false;
   } else {
     banner.hidden = true;
@@ -364,10 +364,10 @@ function updateHeaderAndBanners() {
   }
 
   if (livePending > 0 && state.activeTab !== "approvals") {
-    $("pending-callout-text").textContent = `有 ${livePending} 项操作正在等待本机确认`;
+    $("pending-callout-text").textContent = t("panel.calloutPendingCount", { count: livePending });
     callout.hidden = false;
   } else if (liveRunning > 0 && state.activeTab !== "approvals") {
-    $("pending-callout-text").textContent = `有 ${liveRunning} 项已放行操作正在执行中`;
+    $("pending-callout-text").textContent = t("panel.calloutRunningCount", { count: liveRunning });
     callout.hidden = false;
   } else {
     callout.hidden = true;
@@ -482,10 +482,10 @@ const handlers = {
       ensureRunningPoll();
     } catch (error) {
       if (error?.code === "already_decided" || error?.code === "revision_conflict") {
-        showToast(error?.message || "该审批或项目权限已更新，正在刷新最新状态", "error");
+        showToast(error?.message || t("panel.approvalConflict"), "error");
         await refreshAll(false);
       } else {
-        showToast(error?.message || "提交审批决议失败", "error");
+        showToast(error?.message || t("panel.approvalDecideFailed"), "error");
       }
     } finally {
       state.decidingIds.delete(id);
@@ -616,7 +616,7 @@ const handlers = {
     };
     updateDirtyFlag();
     if (dash.enforcement !== "active") {
-      showToast("预览：已切换为完全放开");
+      showToast(t("panel.previewAutoAll"));
       renderPermissionsPanel($("panel-permissions"), state, handlers);
       return;
     }
@@ -690,10 +690,10 @@ const handlers = {
       ]);
       state.dashboard = dash;
       state.approvals = appRes.items ?? [];
-      state.approvalsError = appRes.error ? (appRes.error.message || "拉取审批失败") : null;
+      state.approvalsError = appRes.error ? (appRes.error.message || t("panel.fetchApprovalsFailed")) : null;
       state.activities = actRes.items ?? [];
       state.activityNextCursor = actRes.nextCursor ?? null;
-      state.activityError = actRes.error ? (actRes.error.message || "拉取活动记录失败") : null;
+      state.activityError = actRes.error ? (actRes.error.message || t("panel.fetchActivityFailed")) : null;
       syncPolicySelection(true);
       state.policySaveState = "saved";
       renderAll();
@@ -701,9 +701,9 @@ const handlers = {
       state.policySaveState = "error";
       state.policySaveCode = error?.code ?? null;
       if (error?.code === "revision_conflict") {
-        state.policySaveMessage = "保存失败：该项目的权限版本已更新，请先重新加载最新配置后再改。";
+        state.policySaveMessage = t("panel.savePolicyConflict");
       } else {
-        state.policySaveMessage = `保存失败：${error?.message || "未知错误"}`;
+        state.policySaveMessage = t("panel.savePolicyFailed", { reason: error?.message || t("panel.unknownError") });
       }
       renderPermissionsPanel($("panel-permissions"), state, handlers);
       showToast(state.policySaveMessage, "error");
@@ -727,7 +727,7 @@ const handlers = {
       }
       state.activityNextCursor = res.nextCursor;
     } catch (error) {
-      showToast(error?.message || "加载更多活动记录失败", "error");
+      showToast(error?.message || t("panel.loadMoreActivityFailed"), "error");
     } finally {
       state.loadingMoreActivity = false;
       renderActivityPanel($("panel-activity"), state, handlers);
@@ -759,10 +759,10 @@ const handlers = {
     try {
       await enqueueNote(text, state.noteMode, state.noteCid || "*");
       state.noteDraft = "";
-      showToast(state.noteMode === "steer" ? "已发送转向指令，将在下一步操作前送达" : "已加入补充队列，将随下一次工具结果送达");
+      showToast(state.noteMode === "steer" ? t("panel.noteSteerSent") : t("panel.noteQueued"));
       await refreshAll(false, true);
     } catch (error) {
-      showToast(error?.message || "发送插话失败", "error");
+      showToast(error?.message || t("panel.noteSendFailed"), "error");
     } finally {
       state.noteSubmitting = false;
       renderAll();
@@ -776,13 +776,13 @@ const handlers = {
     try {
       const res = await cancelNote(noteId);
       if (res?.note) {
-        showToast("已撤回插话");
+        showToast(t("panel.noteCancelled"));
       } else {
-        showToast("该条插话已送达或已失效");
+        showToast(t("panel.noteAlreadyDelivered"));
       }
       await refreshAll(false, true);
     } catch (error) {
-      showToast(error?.message || "撤回插话失败", "error");
+      showToast(error?.message || t("panel.noteCancelFailed"), "error");
     } finally {
       state.cancellingNoteIds.delete(noteId);
       renderAll();
@@ -812,11 +812,11 @@ const handlers = {
         state.selectedProjectId = typeof res?.defaultProjectId === "string" ? res.defaultProjectId : "";
       }
       await refreshAll(true);
-      showToast(`已从列表移除工作区「${targetId}」（本地目录未删除）`);
+      showToast(t("panel.workspaceRemoved", { id: targetId }));
     } catch (error) {
       state.removingProjectId = null;
       renderOverviewPanel($("panel-overview"), state, handlers);
-      showToast(error?.message || "移除工作区失败", "error");
+      showToast(error?.message || t("panel.workspaceRemoveFailed"), "error");
     }
   },
 };
@@ -890,7 +890,7 @@ function renderDesktopBar() {
   if (pinBtn) {
     pinBtn.hidden = false;
     pinBtn.setAttribute("aria-pressed", String(Boolean(state.alwaysOnTop)));
-    pinBtn.title = state.alwaysOnTop ? "取消窗口始终置顶" : "开启窗口始终置顶";
+    pinBtn.title = state.alwaysOnTop ? t("desktop.pinOnTitle") : t("desktop.pinOffTitle");
   }
   const info = state.desktopInfo;
   const controlsEl = $("desktop-service-controls");
@@ -929,10 +929,10 @@ function renderDesktopBar() {
   }
   if (toggleBtn) {
     toggleBtn.setAttribute("aria-expanded", String(!collapsed));
-    toggleBtn.title = collapsed ? "展开连接与配对操作栏" : "收起连接与配对操作栏";
+    toggleBtn.title = collapsed ? t("desktop.collapseTitleExpand") : t("desktop.collapseTitle");
   }
   if (toggleLabelEl) {
-    toggleLabelEl.textContent = collapsed ? "展开" : "收起";
+    toggleLabelEl.textContent = collapsed ? t("desktop.expand") : t("desktop.collapse");
   }
 
   if (controlsEl) {
@@ -954,12 +954,14 @@ function renderDesktopBar() {
     if (isCompatSelected) {
       compatNote.textContent =
         isRunningOrStarting && activeAuth !== "secret-url"
-          ? "已勾选兼容客户端授权（256 位随机私密网址，免配对码），点击上方「应用并重启」后生效。"
-          : "已启用 256 位随机私密网址，无需配对码，桌面客户端与网页端均可直接粘贴绑定；请勿外泄该网址，写/删/命令仍需本机审批。";
+          ? t("desktop.compatPendingRestart")
+          : t("desktop.compatNote");
     }
   }
   const modeTag = info?.mode ? " · " + info.mode : "";
-  const lifecycleText = (LIFECYCLE_LABELS[lifecycle] || lifecycle) + (isRunningOrStarting ? modeTag : "");
+  const lifecycleKey = `desktop.lifecycle.${lifecycle}`;
+  const lifecycleLabel = t(lifecycleKey) !== lifecycleKey ? t(lifecycleKey) : lifecycle;
+  const lifecycleText = lifecycleLabel + (isRunningOrStarting ? modeTag : "");
   if (lifecycleEl) {
     lifecycleEl.dataset.state = lifecycle;
     lifecycleEl.textContent = lifecycleText;
@@ -972,13 +974,13 @@ function renderDesktopBar() {
     startBtn.disabled = state.desktopServiceBusy || lifecycle === "starting" || lifecycle === "stopping";
     stopSvcBtn.disabled = state.desktopServiceBusy || lifecycle === "stopping";
     if (lifecycle === "running") {
-      startBtn.textContent = state.desktopFormDirty ? "应用并重启" : "重启";
+      startBtn.textContent = state.desktopFormDirty ? t("desktop.applyAndRestart") : t("desktop.restart");
       stopSvcBtn.hidden = false;
     } else if (lifecycle === "starting") {
-      startBtn.textContent = "启动中…";
+      startBtn.textContent = t("desktop.starting");
       stopSvcBtn.hidden = false;
     } else {
-      startBtn.textContent = "启动 " + state.desktopForm.mode;
+      startBtn.textContent = t("desktop.startMode", { mode: state.desktopForm.mode });
       stopSvcBtn.hidden = true;
     }
   }
@@ -990,11 +992,11 @@ function renderDesktopBar() {
       endpointEl.title = endpoint;
       copyBtn.disabled = false;
     } else if (info?.startupError && lifecycle === "error") {
-      endpointEl.textContent = "启动失败：" + info.startupError;
+      endpointEl.textContent = t("desktop.startFailedPrefix", { error: info.startupError });
       endpointEl.title = info.startupError;
       copyBtn.disabled = true;
     } else if (lifecycle === "starting") {
-      endpointEl.textContent = state.desktopForm.mode === "tunnel" ? "正在启动本机服务与 HTTPS 隧道…" : "正在启动本机服务…";
+      endpointEl.textContent = state.desktopForm.mode === "tunnel" ? t("desktop.startingTunnel") : t("desktop.startingLocal");
       endpointEl.title = "";
       copyBtn.disabled = true;
     } else if (endpoint) {
@@ -1002,7 +1004,7 @@ function renderDesktopBar() {
       endpointEl.title = endpoint;
       copyBtn.disabled = false;
     } else {
-      endpointEl.textContent = "服务已停止，请选择模式后点击启动";
+      endpointEl.textContent = t("desktop.stoppedSelectMode");
       endpointEl.title = "";
       copyBtn.disabled = true;
     }
@@ -1019,12 +1021,12 @@ function renderDesktopBar() {
   const pendingLinks = !isCompatSelected && activeAuth === "oauth" ? Number(info?.pendingLinks ?? 0) : 0;
   if (pendingBadgeEl) {
     pendingBadgeEl.hidden = pendingLinks <= 0;
-    pendingBadgeEl.textContent = "待配对 " + pendingLinks;
+    pendingBadgeEl.textContent = t("desktop.pendingPairBadge", { count: pendingLinks });
   }
   if (hintEl) {
     if (pendingLinks > 0) {
       hintEl.hidden = false;
-      hintEl.textContent = "检测到 " + pendingLinks + " 个待确认配对请求，请从浏览器确认页复制配对码并点击「批准配对」。";
+      hintEl.textContent = t("desktop.pendingPairHint", { count: pendingLinks });
     } else {
       hintEl.hidden = true;
       hintEl.textContent = "";
@@ -1039,7 +1041,7 @@ function renderDesktopBar() {
     if (runningCall) {
       stopBtn.hidden = false;
       stopBtn.dataset.callId = runningCall.id;
-      stopBtn.textContent = "停止运行中命令（" + activeCalls.length + "）";
+      stopBtn.textContent = t("desktop.stopCallCount", { count: activeCalls.length });
     } else {
       stopBtn.hidden = true;
       delete stopBtn.dataset.callId;
@@ -1079,7 +1081,7 @@ async function refreshAll(resetDraft = false, silent = false) {
   if (!silent) {
     $("refresh-btn").disabled = true;
     $("service-pill").dataset.state = "loading";
-    $("service-label").textContent = "正在刷新…";
+    $("service-label").textContent = t("topbar.refreshing");
   }
 
   try {
@@ -1108,7 +1110,7 @@ async function refreshAll(resetDraft = false, silent = false) {
     state.approvalsUnsupported = Boolean(appRes.unsupported);
     state.approvalsError =
       appRes.error && dash.enforcement === "active"
-        ? appRes.error.message || "读取审批列表失败"
+        ? appRes.error.message || t("panel.fetchApprovalsFailed")
         : null;
     const freshActivities = actRes.items ?? [];
     if (silent && state.activities.length > freshActivities.length && state.activeTab === "activity") {
@@ -1121,13 +1123,13 @@ async function refreshAll(resetDraft = false, silent = false) {
     state.activityUnsupported = Boolean(actRes.unsupported);
     state.activityError =
       actRes.error && dash.enforcement === "active"
-        ? actRes.error.message || "读取活动记录失败"
+        ? actRes.error.message || t("panel.fetchActivityFailed")
         : null;
 
     syncPolicySelection(resetDraft);
     ensureRunningPoll();
   } catch (error) {
-    state.transportError = error?.message || "无法连接到本机助手";
+    state.transportError = error?.message || t("panel.transportError");
     state.transportCode = error?.code || "transport";
     state.dashboard = null;
     state.approvals = [];
@@ -1265,14 +1267,14 @@ function setupControls() {
         if (res?.ok !== false) {
           state.alwaysOnTop = Boolean(res?.alwaysOnTop ?? next);
           renderDesktopBar();
-          showToast(state.alwaysOnTop ? "已开启窗口置顶" : "已取消窗口置顶");
+          showToast(state.alwaysOnTop ? t("desktop.pinEnabled") : t("desktop.pinDisabled"));
         } else {
           state.alwaysOnTop = Boolean(res?.alwaysOnTop ?? state.alwaysOnTop);
           renderDesktopBar();
-          showToast(res?.error || "切换窗口置顶失败", "error");
+          showToast(res?.error || t("desktop.pinFailed"), "error");
         }
       } catch (err) {
-        showToast(err?.message || "切换窗口置顶失败", "error");
+        showToast(err?.message || t("desktop.pinFailed"), "error");
       } finally {
         pinBusy = false;
       }
@@ -1305,7 +1307,7 @@ function setupControls() {
       if (portText) {
         const parsedPort = Number.parseInt(portText, 10);
         if (!Number.isFinite(parsedPort) || parsedPort < 1024 || parsedPort > 65535) {
-          showToast("端口必须在 1024–65535 之间", "error");
+          showToast(t("desktop.portRangeError"), "error");
           return;
         }
       }
@@ -1317,13 +1319,13 @@ function setupControls() {
         const res = isRunning ? await restartDesktopService(cfg) : await startDesktopService(cfg);
         if (res?.ok) {
           state.desktopFormDirty = false;
-          showToast(isRunning ? "正在按新配置重启服务…" : "正在启动 " + cfg.mode + " 服务…");
+          showToast(isRunning ? t("desktop.restartingService") : t("desktop.startingServiceMode", { mode: cfg.mode }));
           await refreshAll(true);
         } else {
-          showToast(res?.error || "启动服务失败", "error");
+          showToast(res?.error || t("desktop.startServiceFailed"), "error");
         }
       } catch (err) {
-        showToast(err?.message || "启动服务失败", "error");
+        showToast(err?.message || t("desktop.startServiceFailed"), "error");
       } finally {
         state.desktopServiceBusy = false;
         renderDesktopBar();
@@ -1337,13 +1339,13 @@ function setupControls() {
       try {
         const res = await stopDesktopService();
         if (res?.ok) {
-          showToast("已停止本机服务与隧道");
+          showToast(t("desktop.serviceStopped"));
           await refreshAll(true);
         } else {
-          showToast(res?.error || "停止服务失败", "error");
+          showToast(res?.error || t("desktop.stopServiceFailed"), "error");
         }
       } catch (err) {
-        showToast(err?.message || "停止服务失败", "error");
+        showToast(err?.message || t("desktop.stopServiceFailed"), "error");
       } finally {
         state.desktopServiceBusy = false;
         renderDesktopBar();
@@ -1354,7 +1356,7 @@ function setupControls() {
       if (state.desktopServiceBusy) return;
       if (
         typeof globalThis.confirm === "function" &&
-        !globalThis.confirm("重置私密密钥后旧 MCP 网址会立即失效，且新连接需要在「权限」页重新配置目录授权。确定继续吗？")
+        !globalThis.confirm(t("desktop.rotateConfirm"))
       ) {
         return;
       }
@@ -1363,13 +1365,13 @@ function setupControls() {
       try {
         const res = await rotateSecretUrl();
         if (res?.ok) {
-          showToast(res.message || "已重置私密密钥，旧网址已失效");
+          showToast(res.message || t("desktop.rotateDone"));
           await refreshAll(true);
         } else {
-          showToast(res?.error || "重置密钥失败", "error");
+          showToast(res?.error || t("desktop.rotateFailed"), "error");
         }
       } catch (err) {
-        showToast(err?.message || "重置密钥失败", "error");
+        showToast(err?.message || t("desktop.rotateFailed"), "error");
       } finally {
         state.desktopServiceBusy = false;
         renderDesktopBar();
@@ -1381,13 +1383,13 @@ function setupControls() {
       if (!endpoint || !endpoint.startsWith("http")) return;
       const res = await copyDesktopText(endpoint);
       if (res?.ok) {
-        showToast("已复制 MCP 网址，可直接粘贴到 Gemini 客户端「连接到 MCP 服务器」");
+        showToast(t("desktop.copiedUrlGuide"));
       } else {
         try {
           await navigator.clipboard.writeText(endpoint);
-          showToast("已复制 MCP 网址");
+          showToast(t("desktop.copiedUrl"));
         } catch {
-          showToast("复制失败，请手动选中网址复制", "error");
+          showToast(t("desktop.copyFailed"), "error");
         }
       }
     };
@@ -1402,7 +1404,7 @@ function setupControls() {
       const input = $("desktop-pair-input");
       const raw = input?.value?.trim() ?? "";
       if (!raw) {
-        showToast("请先粘贴配对码或确认页链接", "error");
+        showToast(t("desktop.pairEmpty"), "error");
         return;
       }
       const btn = $("desktop-pair-submit");
@@ -1411,13 +1413,13 @@ function setupControls() {
         const res = await approveLink(raw);
         if (res?.ok) {
           if (input) input.value = "";
-          showToast(res.message || "已批准配对！请回到浏览器点击「继续」完成连接。");
+          showToast(res.message || t("desktop.pairApproved"));
           await refreshAll(true);
         } else {
-          showToast(res?.error || "配对码无效或已过期", "error");
+          showToast(res?.error || t("desktop.pairInvalid"), "error");
         }
       } catch (err) {
-        showToast(err?.message || "批准配对失败", "error");
+        showToast(err?.message || t("desktop.pairFailed"), "error");
       } finally {
         if (btn) btn.disabled = false;
       }
@@ -1430,14 +1432,14 @@ function setupControls() {
         const res = await pickFolderAndAdd();
         if (res?.cancelled) return;
         if (res?.ok) {
-          showToast("已添加本机目录：" + (res.projectId || res.path));
+          showToast(t("desktop.folderAdded", { target: res.projectId || res.path }));
           await refreshAll(true);
           setActiveTab("permissions");
         } else {
-          showToast(res?.error || "添加目录失败", "error");
+          showToast(res?.error || t("desktop.folderAddFailed"), "error");
         }
       } catch (err) {
-        showToast(err?.message || "添加目录失败", "error");
+        showToast(err?.message || t("desktop.folderAddFailed"), "error");
       } finally {
         if (btn) btn.disabled = false;
       }
@@ -1446,7 +1448,7 @@ function setupControls() {
     $("desktop-open-skill")?.addEventListener("click", async () => {
       const res = await openSkillFolder();
       if (!res?.ok) {
-        showToast(res?.error || "无法打开 Skill 目录", "error");
+        showToast(res?.error || t("desktop.openSkillFailed"), "error");
       }
     });
 
@@ -1455,10 +1457,10 @@ function setupControls() {
       if (!callId) return;
       try {
         await stopCall(callId);
-        showToast("已发送停止命令请求");
+        showToast(t("desktop.stopCallSent"));
         await refreshAll(false);
       } catch (err) {
-        showToast(err?.message || "停止命令失败", "error");
+        showToast(err?.message || t("desktop.stopCallFailed"), "error");
       }
     });
 
