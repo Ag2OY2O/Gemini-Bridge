@@ -1,12 +1,14 @@
 """验证 Windows 窗口截图的审批和 MCP 图片回传。"""
 
 import base64
-from urllib.parse import urlsplit
 import json
+import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from gemini_bridge.control_store import KEYS
 from gemini_bridge.files import add_file_tools
@@ -14,7 +16,7 @@ from gemini_bridge.owner_auth import OwnerAuth
 from gemini_bridge.permission_engine import Permissions, ProtectedMCP
 from gemini_bridge.plugins import PluginContext
 from gemini_bridge.project_registry import Projects
-from gemini_bridge.window_screenshot import register_window_screenshot
+from gemini_bridge.window_screenshot import DOWNLOAD_TTL, register_window_screenshot
 
 
 class Owner(OwnerAuth):
@@ -49,6 +51,7 @@ class WindowScreenshotTests(unittest.IsolatedAsyncioTestCase):
         self.cid = next(iter(owner.connections()))
         self.owner = owner
         self.projects = projects
+        self.state = state
         self.identity = (42, 10, 20, "TestWindow")
         module = "gemini_bridge.window_screenshot"
         self.find_window = self.enterContext(patch(f"{module}.find_window", return_value=self.identity))
@@ -126,3 +129,30 @@ class WindowScreenshotTests(unittest.IsolatedAsyncioTestCase):
         result = await self.approve(approval_id)
         self.assertEqual(result["status"], "stale")
         self.capture.assert_not_called()
+
+    async def test_capture_cleans_expired_cache_before_saving(self):
+        self.set_read_policy("allow")
+        captures_dir = self.state.resolve() / "window-captures"
+        captures_dir.mkdir(parents=True, exist_ok=True)
+        expired_file = captures_dir / f"window-upright-{'0' * 32}.png"
+        fresh_file = captures_dir / f"window-upright-{'1' * 32}.png"
+        expired_file.write_bytes(self.png)
+        fresh_file.write_bytes(self.png)
+        now = time.time()
+        old_time = now - DOWNLOAD_TTL - 60
+        os.utime(expired_file, (old_time, old_time))
+        with self.engine.store.tx() as db:
+            db.execute("INSERT INTO window_captures VALUES (?, ?, ?, ?)",
+                       (str(expired_file), self.cid, "demo", now - 60))
+            db.execute("INSERT INTO window_captures VALUES (?, ?, ?, ?)",
+                       (str(fresh_file), self.cid, "demo", now + DOWNLOAD_TTL))
+
+        result = await self.engine.call(self.cid, "window_screenshot", {"window_title": self.title})
+        self.assert_screenshot(result, result.structuredContent)
+        self.assertFalse(expired_file.exists())
+        self.assertTrue(fresh_file.exists())
+        with self.engine.store.tx() as db:
+            rows = {row["path"] for row in db.execute("SELECT path FROM window_captures").fetchall()}
+        self.assertNotIn(str(expired_file), rows)
+        self.assertIn(str(fresh_file), rows)
+        self.assertIn(result.structuredContent["screenshot_path"], rows)

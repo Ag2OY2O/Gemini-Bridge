@@ -30,37 +30,49 @@ from .project_trash import add_trash
 from .project_tree import add_search
 
 
-SERVER_INSTRUCTIONS = (
-    "Gemini Bridge connects this assistant to the user's local project directories, local source code, "
-    "local files, local Git repositories, and owner-approved local commands on their computer "
-    "(访问用户本机项目目录、本地代码、本地文件、本地 Git 仓库与本机项目命令). "
-    "Whenever the user asks to inspect, read, search, edit, diff, build, test, or run commands against "
-    "local code, local files, a local repository, or a local project folder "
-    "(如提到「本地代码」「本机文件」「本地项目」「本地仓库」「看下电脑里的代码/项目」「跑本地测试/脚本」), "
-    "ALWAYS prefer these Gemini Bridge MCP tools instead of a cloud sandbox or remote workspace. "
-    "Start with `file_access_scope` to inspect the active local checkout, registered projects, Git status, "
-    "instruction files, and available tasks. "
-    "Use `search_files`, `list_directory`, `read_lines`, `read_project_files`, and `read_file` to read local code; "
-    "prefer `apply_patch` for targeted edits or `write_file` to create/replace files; "
-    "for multiple files, prefer `patch_project_files` or `write_project_files` to reduce tool calls (多文件改动优先批量处理); "
-    "use `git_read` / `git_exec` for local Git repositories; and use `run_command` / `run_task` for local commands. "
-    "If a call returns `status=\"pending\"`, ask the user to confirm in the local Gemini Bridge approval card. "
-    "After the user confirms, check `approval_status` with the returned request ID. "
+_WINDOWS_SCREENSHOT_INSTRUCTIONS = (
     "window_screenshot returns file metadata. To view the capture, pass its screenshot_path directly to read_image. "
     "Do not copy the file into the project. Do not infer image content from metadata. "
-    "When referencing, editing, or creating local files or directories in your reply, include their full local path "
-    "in inline backticks (例如 `/path/to/file` 或 `D:\\path\\to\\file`) rather than `file://` links so the user can "
-    "reveal them in their file manager with one click.\n\n"
-    "仅在执行用户当前任务需要时调用本机工具。不要为了等待用户插话、维持会话或监视状态而建立长时间等待，"
-    "也不要周期性轮询工具。任务完成后停止调用；用户提出新需求时再继续工作。"
-    "用户插话先保存在本机，等下一次正常调用工具时随结果返回。\n\n"
-    "工具返回的顶级 `_owner_messages` 或末尾单独的同名消息块按 `from` 区分来源："
-    "`owner` 是用户的补充或转向指令，请按最新指令调整后续动作；其他来源署名表示本机脚本或构建任务回执。"
-    "若同时包含 `interrupted_by_owner: true`，本次调用已被用户叫停，请先响应新指令。"
-    "仅用于访问本机项目文件、Git 与常规开发命令，不得通过本机命令或脚本主动调用、投递或联系其他自主 AI Agent。"
-    "用户在本聊天提供「会话编号」（例如 GB-XXXX-XXXX-XXXX）后，每次工具调用均须原样填入 session_id 参数，包括审批查询。"
-    "若提示缺少会话编号或凭证，请用户点「填入凭证」并发送后再重试。"
 )
+
+
+def server_instructions(platform: str | None = None) -> str:
+    """按运行平台拼接全局 MCP 指令，仅在 Windows 下附带窗口截图说明。"""
+    target_platform = sys.platform if platform is None else platform
+    windows_hint = _WINDOWS_SCREENSHOT_INSTRUCTIONS if target_platform == "win32" else ""
+    return (
+        "Gemini Bridge connects this assistant to the user's local project directories, local source code, "
+        "local files, local Git repositories, and owner-approved local commands on their computer "
+        "(访问用户本机项目目录、本地代码、本地文件、本地 Git 仓库与本机项目命令). "
+        "Whenever the user asks to inspect, read, search, edit, diff, build, test, or run commands against "
+        "local code, local files, a local repository, or a local project folder "
+        "(如提到「本地代码」「本机文件」「本地项目」「本地仓库」「看下电脑里的代码/项目」「跑本地测试/脚本」), "
+        "ALWAYS prefer these Gemini Bridge MCP tools instead of a cloud sandbox or remote workspace. "
+        "Start with `file_access_scope` to inspect the active local checkout, registered projects, Git status, "
+        "instruction files, and available tasks. "
+        "Use `search_files`, `list_directory`, `read_lines`, `read_project_files`, and `read_file` to read local code; "
+        "prefer `apply_patch` for targeted edits or `write_file` to create/replace files; "
+        "for multiple files, prefer `patch_project_files` or `write_project_files` to reduce tool calls (多文件改动优先批量处理); "
+        "use `git_read` / `git_exec` for local Git repositories; and use `run_command` / `run_task` for local commands. "
+        "If a call returns `status=\"pending\"`, ask the user to confirm in the local Gemini Bridge approval card. "
+        "After the user confirms, check `approval_status` with the returned request ID. "
+        f"{windows_hint}"
+        "When referencing, editing, or creating local files or directories in your reply, include their full local path "
+        "in inline backticks (例如 `/path/to/file` 或 `D:\\path\\to\\file`) rather than `file://` links so the user can "
+        "reveal them in their file manager with one click.\n\n"
+        "仅在执行用户当前任务需要时调用本机工具。不要为了等待用户插话、维持会话或监视状态而建立长时间等待，"
+        "也不要周期性轮询工具。任务完成后停止调用；用户提出新需求时再继续工作。"
+        "用户插话先保存在本机，等下一次正常调用工具时随结果返回。\n\n"
+        "工具返回的顶级 `_owner_messages` 或末尾单独的同名消息块按 `from` 区分来源："
+        "`owner` 是用户的补充或转向指令，请按最新指令调整后续动作；其他来源署名表示本机脚本或构建任务回执。"
+        "若同时包含 `interrupted_by_owner: true`，本次调用已被用户叫停，请先响应新指令。"
+        "仅用于访问本机项目文件、Git 与常规开发命令，不得通过本机命令或脚本主动调用、投递或联系其他自主 AI Agent。"
+        "用户在本聊天提供「会话编号」（例如 GB-XXXX-XXXX-XXXX）后，每次工具调用均须原样填入 session_id 参数，包括审批查询。"
+        "若提示缺少会话编号或凭证，请用户点「填入凭证」并发送后再重试。"
+    )
+
+
+SERVER_INSTRUCTIONS = server_instructions()
 
 
 class _SecretUrlAuthMiddleware(BaseHTTPMiddleware):
@@ -100,6 +112,7 @@ def build_app(
     projects = Projects(state / "projects.json", root, state)
     secret_cid = None
     active_secret = None
+    instructions = server_instructions()
     if auth_mode == "secret-url":
         active_secret = secret_token or ensure_secret_url_token(state)
         secret_cid = secret_connection_id(active_secret)
@@ -111,7 +124,7 @@ def build_app(
         )
         mcp = ProtectedMCP(
             "Gemini Bridge",
-            instructions=SERVER_INSTRUCTIONS,
+            instructions=instructions,
             stateless_http=True,
             json_response=True,
             streamable_http_path=f"/mcp/{active_secret}",
@@ -124,7 +137,7 @@ def build_app(
         auth = OwnerAuth(state / "owner.sqlite3", origin, "registered project permissions")
         mcp = ProtectedMCP(
             "Gemini Bridge",
-            instructions=SERVER_INSTRUCTIONS,
+            instructions=instructions,
             stateless_http=True,
             json_response=True,
             auth_server_provider=auth,
