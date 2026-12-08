@@ -385,6 +385,7 @@ class ServiceController:
                 use_managed_tunnel = run_fn is None and prefs["mode"] == "tunnel"
                 if run_fn is None:
                     from .cli import run as run_fn
+                created_tunnel_proc = None
                 try:
                     external_tunnel = None
                     if use_managed_tunnel:
@@ -419,6 +420,7 @@ class ServiceController:
                                 t_origin, t_proc = start_named_tunnel_process(token_val, origin_val, resolved_port)
                             else:
                                 t_origin, t_proc = start_quick_tunnel_process(resolved_port, stop_event=stop_event)
+                            created_tunnel_proc = t_proc
                             with self._lock:
                                 if not stop_event.is_set():
                                     self._tunnel_proc = t_proc
@@ -427,6 +429,7 @@ class ServiceController:
                                     external_tunnel = (t_origin, t_proc)
                             if external_tunnel is None:
                                 stop_tunnel_process(t_proc)
+                                created_tunnel_proc = None
                                 raise InterruptedError("Tunnel startup cancelled.")
                     if external_tunnel is not None:
                         run_fn(
@@ -446,6 +449,15 @@ class ServiceController:
                             stop_event=stop_event,
                         )
                 except BaseException as exc:
+                    if created_tunnel_proc is not None:
+                        from .cli import stop_tunnel_process
+
+                        with self._lock:
+                            if self._tunnel_proc is created_tunnel_proc:
+                                self._tunnel_proc = None
+                                self._tunnel_origin = ""
+                                self._tunnel_key = None
+                        stop_tunnel_process(created_tunnel_proc)
                     if not isinstance(exc, KeyboardInterrupt):
                         log_startup_failure(self.directory, exc)
                     with self._lock:
@@ -482,6 +494,7 @@ class ServiceController:
                     svc.should_exit = True
         if worker is not None and worker.is_alive():
             worker.join(timeout=8)
+        still_alive = worker is not None and worker.is_alive()
         with self._lock:
             if not keep_tunnel and self._tunnel_proc is not None:
                 from .cli import stop_tunnel_process
@@ -490,14 +503,16 @@ class ServiceController:
                 self._tunnel_proc = None
                 self._tunnel_origin = ""
                 self._tunnel_key = None
-            if worker is None or not worker.is_alive():
+            if not still_alive:
                 self._lifecycle = "stopped"
                 self._origin = ""
                 self._mcp_path = ""
                 self._service = None
                 if not keep_tunnel:
                     self._error = ""
-            return {"ok": True, **self.status()}
+        if still_alive:
+            return {"ok": False, "error": "旧服务正在关闭中，请稍候再试。", **self.status()}
+        return {"ok": True, **self.status()}
 
     def stop(self) -> dict:
         return self._stop_worker(keep_tunnel=False)
@@ -506,7 +521,9 @@ class ServiceController:
         with self._lock:
             next_prefs = sanitize_desktop_prefs({**self._prefs, **(config or {})})
             keep = next_prefs["mode"] == "tunnel" and self._tunnel_proc is not None and self._tunnel_proc.poll() is None
-        self._stop_worker(keep_tunnel=keep)
+        stopped = self._stop_worker(keep_tunnel=keep)
+        if not stopped.get("ok"):
+            return stopped
         return self.start(config)
 
     def rotate_secret(self) -> dict:
