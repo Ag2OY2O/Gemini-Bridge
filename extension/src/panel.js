@@ -823,13 +823,14 @@ const handlers = {
 
 function focusCheckedRadio(key) {
   const labelMap = {
-    read: "读取文件与代码搜索 权限",
-    write: "修改文件（补丁 / 写入） 权限",
-    delete: "删除文件 权限",
-    push: "Git 推送 权限",
-    power: "电源控制（关机 / 待机） 权限",
+    read: t("perm.readName"),
+    write: t("perm.writeName"),
+    command: t("perm.cmdName"),
+    delete: t("perm.deleteName"),
+    push: t("perm.pushName"),
+    power: t("perm.powerName"),
   };
-  const aria = labelMap[key] ?? `${key} 权限`;
+  const aria = t("tri.aria", { label: labelMap[key] ?? key });
   const group = document.querySelector(`[role="radiogroup"][aria-label="${CSS.escape(aria)}"]`);
   const checked = group?.querySelector('[role="radio"][aria-checked="true"]');
   checked?.focus();

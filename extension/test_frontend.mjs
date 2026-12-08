@@ -9,7 +9,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { scanGeminiConsentCards } from "./src/consent_detector.js";
+import { setLangPref as setUiLangPref } from "./src/i18n.js";
 import { MockWorkbenchBackend } from "./src/mock_fixtures.js";
+
+// 既有前端回归用例断言简体中文文案，此处显式锁定 zh-CN；末尾第 15 节另行验证 en 模式渲染
+setUiLangPref("zh-CN", { persistLocal: false, silent: true });
 import {
   describePolicySummary,
   formatAction,
@@ -3206,10 +3210,37 @@ function makeDoc(...cards) {
   assert.equal(i18n.getLang(), "en");
   assert.equal(i18n.t("status.pendingCount", { count: 3 }), "3 pending");
   assert.equal(i18n.t("action.window_screenshot"), "Capture Windows window");
+  assert.equal(formatAction("window_screenshot"), "Capture Windows window");
+  assert.equal(formatAction("apply_patch"), "Patch file");
+  const enSummary = describePolicySummary(
+    { read: "allow", write: "ask", delete: "allow", push: "deny", power: "deny", tasks: {}, plugins: {} },
+    { id: "demo", tasks: [] },
+    []
+  );
+  assert.equal(enSummary.mode, "custom");
+  assert.ok(enSummary.label.includes("Delete"), `英文模式摘要应包含 Delete，实际为：${enSummary.label}`);
+  const enActBox = new MockElement("div");
+  renderActivityPanel(
+    enActBox,
+    {
+      transportError: null,
+      activityUnsupported: false,
+      activityError: null,
+      activities: [{ id: "a1", action: "apply_patch", status: "approved", projectId: "demo", createdAt: "2026-12-08T00:00:00Z", summary: "ok" }],
+      expandedActivityIds: new Set(),
+      activityNextCursor: null,
+      loadingMoreActivity: false,
+    },
+    {}
+  );
+  assert.equal(enActBox.querySelector(".tag")?.textContent, "Approved", "英文模式活动列表应渲染 Approved");
+  assert.equal(enActBox.querySelector(".activity-action")?.textContent, "Patch file", "英文模式活动动作名应渲染 Patch file");
+
   i18n.syncLangFromDashboard({ pref: "zh-CN", effective: "zh-CN", supported: ["en", "zh-CN"] });
   assert.equal(i18n.getLang(), "zh-CN");
   assert.equal(i18n.t("status.pendingCount", { count: 3 }), "3 项待审批");
   assert.equal(i18n.t("action.window_screenshot"), "截取 Windows 窗口");
+  assert.equal(formatAction("window_screenshot"), "截取 Windows 窗口");
   i18n.setLangPref("auto", { persistLocal: false, silent: true });
 }
 
