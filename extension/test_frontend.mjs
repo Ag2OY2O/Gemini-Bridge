@@ -3187,4 +3187,30 @@ function makeDoc(...cards) {
   assert.ok(!sideCard.textContent.includes("approved"), "侧边栏活动列表不应泄露英文 approved");
 }
 
-console.log("[test_frontend] ALL PASSED (consent flat/nested/hijacked/gem-banner + strict policy summary + manifests + live overlay glow + command split button + stopCall + approvalId binding + compact home island + bidirectional shuttle & reload handoff + workspaceAdd/remove 0/1/many & overview & legacy fallback + connector one-click activation + auto-consent always-allow & path reveal + owner_notes + session_modes + repo_update + activation_persistence + approved_status_meta)");
+// 15. i18n 模块与多语言词条键名一致性校验（确保新增语种 PR 不漏翻）
+{
+  const i18n = await import("./src/i18n.js");
+  const enKeys = Object.keys(i18n.LOCALES.en).sort();
+  assert.ok(enKeys.length >= 30, "en 词条库应包含核心基础词条");
+  for (const code of i18n.SUPPORTED_LANGS) {
+    const keys = Object.keys(i18n.LOCALES[code]).sort();
+    assert.deepEqual(keys, enKeys, `词条文件 locales/${code}.js 的键集合必须与 locales/en.js 严格一致`);
+    for (const k of keys) {
+      assert.ok(
+        typeof i18n.LOCALES[code][k] === "string" && i18n.LOCALES[code][k].length > 0,
+        `词条 ${code}.${k} 必须为非空字符串`
+      );
+    }
+  }
+  i18n.setLangPref("en", { persistLocal: false, silent: true });
+  assert.equal(i18n.getLang(), "en");
+  assert.equal(i18n.t("status.pendingCount", { count: 3 }), "3 pending");
+  assert.equal(i18n.t("action.window_screenshot"), "Capture Windows window");
+  i18n.syncLangFromDashboard({ pref: "zh-CN", effective: "zh-CN", supported: ["en", "zh-CN"] });
+  assert.equal(i18n.getLang(), "zh-CN");
+  assert.equal(i18n.t("status.pendingCount", { count: 3 }), "3 项待审批");
+  assert.equal(i18n.t("action.window_screenshot"), "截取 Windows 窗口");
+  i18n.setLangPref("auto", { persistLocal: false, silent: true });
+}
+
+console.log("[test_frontend] ALL PASSED (consent flat/nested/hijacked/gem-banner + strict policy summary + manifests + live overlay glow + command split button + stopCall + approvalId binding + compact home island + bidirectional shuttle & reload handoff + workspaceAdd/remove 0/1/many & overview & legacy fallback + connector one-click activation + auto-consent always-allow & path reveal + owner_notes + session_modes + repo_update + activation_persistence + approved_status_meta + i18n_parity)");

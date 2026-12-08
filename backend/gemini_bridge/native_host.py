@@ -8,6 +8,7 @@ import sys
 
 from . import __version__
 from .control_store import Problem, Store
+from .i18n import save_ui_lang_pref, ui_language_payload
 from .settings import read_json, state_dir
 
 from .workspace_admin import WorkspaceError, native_add, native_remove, native_workspace_request
@@ -61,6 +62,7 @@ def dashboard(directory, store, instance, service):
         projects, registry = [], "unavailable"
     if store:
         capabilities["ownerNoteScopes"] = True
+    capabilities["uiLanguage"] = True
     summary = store.dashboard(instance) if store else {
         "connections": [], "policies": [], "pendingCount": 0, "activeCalls": [], "lastToolCall": None,
     }
@@ -76,6 +78,7 @@ def dashboard(directory, store, instance, service):
         "mode": "local",
         "plugins": plugins,
         "capabilities": capabilities,
+        "uiLanguage": ui_language_payload(directory),
         "ownerNotes": store.list_notes(10) if store else [],
         "chatSessions": store.list_chat_sessions(instance) if store else [],
         **summary,
@@ -99,6 +102,7 @@ def dispatch(request, directory=None):
         "notes.cancel": {"id"},
         "session.ticket": {"cid", "path"},
         "session.mode": {"cid", "path", "mode"},
+        "prefs.setLanguage": {"lang"},
     }
     op = request.get("op")
     if not isinstance(op, str) or op not in fields:
@@ -122,6 +126,9 @@ def dispatch(request, directory=None):
         store = Store(path, note_instance=instance) if instance and path.is_file() else None
         if op == "dashboard.get":
             data = dashboard(directory, store, instance, service)
+        elif op == "prefs.setLanguage":
+            save_ui_lang_pref(directory, request["lang"])
+            data = {"uiLanguage": ui_language_payload(directory)}
         elif not store:
             return error("unavailable", "本机权限服务未就绪。")
         elif op == "session.ticket":

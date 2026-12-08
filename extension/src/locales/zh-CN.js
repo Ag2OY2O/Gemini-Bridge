@@ -1,0 +1,91 @@
+// 简体中文界面词条（与 extension/src/locales/en.js 键名严格对齐）
+
+export default Object.freeze({
+  // 语言切换
+  "lang.label": "界面语言",
+  "lang.auto": "跟随系统",
+  "lang.saved": "语言设置已保存",
+  "lang.saveFailed": "保存语言设置失败",
+
+  // 主导航与页签
+  "nav.approvals": "待审批",
+  "nav.permissions": "权限",
+  "nav.activity": "活动记录",
+  "nav.settings": "设置",
+  "nav.moreSettings": "更多设置",
+
+  // 服务状态
+  "status.ready": "已连接",
+  "status.offline": "未启动",
+  "status.notInstalled": "未安装",
+  "status.pendingCount": "{count} 项待审批",
+
+  // 权限模式
+  "mode.allow": "允许",
+  "mode.ask": "每次询问",
+  "mode.deny": "禁止",
+  "mode.autoAllow": "自动放行",
+  "mode.askEachTime": "逐次审批",
+  "mode.session.inherit": "跟随项目",
+  "mode.session.ask": "写入前询问",
+  "mode.session.readonly": "仅只读",
+  "mode.session.disabled": "已暂停",
+
+  // 审批按钮
+  "approval.allowOnce": "允许一次",
+  "approval.allowAll": "允许全部",
+  "approval.allowSimilar": "允许同类（{prefix}）",
+  "approval.deny": "拒绝",
+  "approval.cancel": "取消",
+  "approval.stop": "停止",
+  "approval.showDiff": "查看改动",
+  "approval.hideDiff": "收起改动",
+  "approval.empty": "当前没有待审批请求",
+
+  // 审批与活动状态
+  "state.pending": "待确认",
+  "state.approved": "已批准",
+  "state.running": "执行中",
+  "state.succeeded": "已完成",
+  "state.failed": "失败",
+  "state.denied": "已拒绝",
+  "state.cancelled": "已取消",
+  "state.expired": "已过期",
+  "state.stale": "已失效",
+  "state.interrupted": "已叫停",
+  "state.timed_out": "超时",
+
+  // 核心 MCP 工具动作名
+  "action.file_access_scope": "检查项目范围与 Git 状态",
+  "action.list_directory": "列出目录内容",
+  "action.read_file": "读取文件内容",
+  "action.read_lines": "按行读取代码",
+  "action.read_project_files": "批量读取项目文件",
+  "action.read_image": "查看项目图片",
+  "action.search_files": "搜索文件与代码",
+  "action.apply_patch": "精准修改文件",
+  "action.patch_project_files": "批量修改项目文件",
+  "action.write_file": "创建或覆写文件",
+  "action.write_project_files": "批量写入项目文件",
+  "action.create_directory": "新建目录",
+  "action.move_file": "移动或重命名文件",
+  "action.delete_file": "移入系统回收站",
+  "action.create_download_url": "生成文件下载链接",
+  "action.create_download_urls": "批量生成下载链接",
+  "action.create_upload_url": "生成文件上传链接",
+  "action.git_read": "查看 Git 状态 / 差异 / 日志",
+  "action.git_exec": "执行 Git 操作",
+  "action.run_command": "运行本机命令",
+  "action.command_status": "查看命令运行状态",
+  "action.stop_command": "停止运行中的命令",
+  "action.run_task": "运行项目预设任务",
+  "action.task_status": "查看任务进度",
+  "action.cancel_task": "取消运行中的任务",
+  "action.shutdown_pc": "关机（影响整台电脑）",
+  "action.suspend_pc": "待机 / 睡眠（影响整台电脑）",
+  "action.power_status": "查询电源倒计时状态",
+  "action.cancel_power_request": "取消电源操作请求",
+  "action.window_screenshot": "截取 Windows 窗口",
+  "action.approval_status": "查询审批进度",
+  "action.cancel_approval": "取消待审批请求",
+});

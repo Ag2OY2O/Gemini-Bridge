@@ -1,0 +1,91 @@
+// English UI dictionary (primary fallback locale for Gemini Bridge)
+
+export default Object.freeze({
+  // Language switcher
+  "lang.label": "Language",
+  "lang.auto": "Auto (System)",
+  "lang.saved": "Language updated",
+  "lang.saveFailed": "Failed to save language preference",
+
+  // Core navigation & tabs
+  "nav.approvals": "Approvals",
+  "nav.permissions": "Permissions",
+  "nav.activity": "Activity",
+  "nav.settings": "Settings",
+  "nav.moreSettings": "More Settings",
+
+  // Service status
+  "status.ready": "Connected",
+  "status.offline": "Offline",
+  "status.notInstalled": "Not Installed",
+  "status.pendingCount": "{count} pending",
+
+  // Permission modes
+  "mode.allow": "Allow",
+  "mode.ask": "Ask",
+  "mode.deny": "Deny",
+  "mode.autoAllow": "Auto-allow",
+  "mode.askEachTime": "Ask each time",
+  "mode.session.inherit": "Follow project",
+  "mode.session.ask": "Ask before edits",
+  "mode.session.readonly": "Read-only",
+  "mode.session.disabled": "Paused",
+
+  // Approval actions
+  "approval.allowOnce": "Allow once",
+  "approval.allowAll": "Allow all",
+  "approval.allowSimilar": "Allow similar ({prefix})",
+  "approval.deny": "Deny",
+  "approval.cancel": "Cancel",
+  "approval.stop": "Stop",
+  "approval.showDiff": "Show diff",
+  "approval.hideDiff": "Hide diff",
+  "approval.empty": "No pending approval requests",
+
+  // Approval / activity statuses
+  "state.pending": "Pending",
+  "state.approved": "Approved",
+  "state.running": "Running",
+  "state.succeeded": "Succeeded",
+  "state.failed": "Failed",
+  "state.denied": "Denied",
+  "state.cancelled": "Cancelled",
+  "state.expired": "Expired",
+  "state.stale": "Stale",
+  "state.interrupted": "Interrupted",
+  "state.timed_out": "Timed out",
+
+  // Core MCP tool action labels
+  "action.file_access_scope": "Inspect project scope & Git status",
+  "action.list_directory": "List directory",
+  "action.read_file": "Read file",
+  "action.read_lines": "Read file lines",
+  "action.read_project_files": "Batch read project files",
+  "action.read_image": "Read image",
+  "action.search_files": "Search files & code",
+  "action.apply_patch": "Patch file",
+  "action.patch_project_files": "Batch patch project files",
+  "action.write_file": "Create or overwrite file",
+  "action.write_project_files": "Batch write project files",
+  "action.create_directory": "Create directory",
+  "action.move_file": "Move or rename file",
+  "action.delete_file": "Move file to Trash",
+  "action.create_download_url": "Create file download link",
+  "action.create_download_urls": "Create batch download links",
+  "action.create_upload_url": "Create file upload link",
+  "action.git_read": "Read Git status / diff / log",
+  "action.git_exec": "Run Git command",
+  "action.run_command": "Run local command",
+  "action.command_status": "Check command status & logs",
+  "action.stop_command": "Stop running command",
+  "action.run_task": "Run preset project task",
+  "action.task_status": "Check task status",
+  "action.cancel_task": "Cancel running task",
+  "action.shutdown_pc": "Shut down PC (affects entire system)",
+  "action.suspend_pc": "Suspend PC (affects entire system)",
+  "action.power_status": "Check power countdown",
+  "action.cancel_power_request": "Cancel power request",
+  "action.window_screenshot": "Capture Windows window",
+  "action.approval_status": "Check approval status",
+  "action.cancel_approval": "Cancel pending approval",
+});
