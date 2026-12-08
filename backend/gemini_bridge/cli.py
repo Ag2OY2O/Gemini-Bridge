@@ -293,7 +293,17 @@ def run(directory, args, *, mode=None, on_ready=None, stop_event=None, external_
             init(directory)
         option = socket.SO_EXCLUSIVEADDRUSE if os.name == "nt" else socket.SO_REUSEADDR
         listener.setsockopt(socket.SOL_SOCKET, option, 1)
-        listener.bind(("127.0.0.1", port))
+        bind_deadline = time.monotonic() + 3.0
+        while True:
+            try:
+                listener.bind(("127.0.0.1", port))
+                break
+            except OSError as exc:
+                if getattr(exc, "winerror", None) != 10048 and getattr(exc, "errno", None) != 98:
+                    raise
+                if (stop_event is not None and stop_event.is_set()) or time.monotonic() >= bind_deadline:
+                    raise
+                time.sleep(0.2)
         listener.listen(128)
         tunnel = (
             contextlib.nullcontext(external_tunnel)
@@ -324,15 +334,21 @@ def run(directory, args, *, mode=None, on_ready=None, stop_event=None, external_
 
                 threading.Thread(target=watch, daemon=True).start()
             if stop_event is not None:
+                stopped_run = threading.Event()
+
                 def watch_stop():
                     stop_event.wait()
                     service.should_exit = True
+                    if not stopped_run.wait(timeout=2.0):
+                        service.force_exit = True
 
                 threading.Thread(target=watch_stop, daemon=True).start()
             try:
                 print(f"MCP endpoint: {origin}{mcp_path}", flush=True)
                 service.run(sockets=[listener])
             finally:
+                if stop_event is not None:
+                    stopped_run.set()
                 runtime.unlink(missing_ok=True)
 
 

@@ -700,6 +700,36 @@ class DesktopUiTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 admin.remove("missing-ws")
 
+    def test_failed_run_cleans_up_created_tunnel_process(self):
+        proc = MagicMock()
+        proc.poll.return_value = None
+        stop_calls = []
+
+        def fake_stop(target):
+            if target is not None:
+                stop_calls.append(target)
+
+        def failing_run(*_args, **_kwargs):
+            raise OSError(10048, "Address already in use")
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, {"GEMINI_BRIDGE_TUNNEL_TOKEN": ""}),
+            patch("gemini_bridge.cli.start_quick_tunnel_process", return_value=("https://fail.trycloudflare.com", proc)),
+            patch("gemini_bridge.cli.stop_tunnel_process", side_effect=fake_stop),
+            patch("gemini_bridge.cli.run", side_effect=failing_run),
+        ):
+            ctrl = ServiceController(Path(tmp))
+            res = ctrl.start({"mode": "tunnel", "port": 47645})
+            self.assertTrue(res["ok"])
+            for _ in range(40):
+                if ctrl.status()["lifecycle"] == "error":
+                    break
+                threading.Event().wait(0.05)
+            self.assertEqual(ctrl.status()["lifecycle"], "error")
+            self.assertEqual(stop_calls, [proc])
+            self.assertIsNone(ctrl._tunnel_proc)
+
 
 if __name__ == "__main__":
     unittest.main()
