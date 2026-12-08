@@ -36,12 +36,11 @@ class PluginContext:
                 raise ValueError(f"Invalid or duplicate plugin tool {name!r}.")
             self.tools[name] = PluginTool(resolver, on_result, name in protects_publish)
 
-    def generated_downloads(self, permission_key, directory):
-        self.download_roots[permission_key] = directory.resolve()
+    def generated_downloads(self, permission_key, directory, *, core_permission=None):
+        self.download_roots[directory.resolve()] = core_permission or f"plugin:{permission_key}"
 
     def allows_download(self, path, permissions):
-        return any(root == path.parent and f"plugin:{name}" in permissions
-                   for name, root in self.download_roots.items())
+        return self.download_roots.get(path.parent) in permissions
 
     def load(self, selected=None):
         keys, ids = set(), set()

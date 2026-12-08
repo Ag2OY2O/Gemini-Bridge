@@ -61,6 +61,7 @@ class DiscoveryMetadataTests(unittest.TestCase):
                     return {tool.name: tool for tool in (await session.list_tools()).tools}
 
             tools = asyncio.run(verify_protocol())
+            self.assertEqual("window_screenshot" in tools, sys.platform == "win32")
             expected_keywords = {
                 "file_access_scope": ("本地代码", "本机项目目录", "云端工作区"),
                 "list_directory": ("列出本机目录", "local directory"),

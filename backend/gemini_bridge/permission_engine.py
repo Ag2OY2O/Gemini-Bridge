@@ -465,7 +465,7 @@ class Permissions:
                 self.store.finish_tool_call(self.instance, call_id, status)
 
     async def _invoke_tool(self, tool, cid, name, args, scope, revision, signature, session=None):
-        stamps = {path: stamp for path, stamp, *_ in signature}
+        stamps = {path: stamp for path, stamp, *_ in signature} if scope.window_identity is None else {}
 
         def validate_publish(path):
             if (
@@ -509,8 +509,11 @@ class Permissions:
         if plugin_tool and plugin_tool.on_result:
             plugin_tool.on_result(self, cid, name, scope, raw)
         converted = tool.fn_metadata.convert_result(raw)
-        blocks, data = converted if isinstance(converted, tuple) else (converted, None)
-        result = types.CallToolResult(content=blocks, structuredContent=data)
+        if isinstance(converted, types.CallToolResult):
+            result = converted
+        else:
+            blocks, data = converted if isinstance(converted, tuple) else (converted, None)
+            result = types.CallToolResult(content=blocks, structuredContent=data)
         if executing_job.get()[1] is None:
             return self.attach_notes(result, self.store.claim_pending_notes(cid, name, session["token"] if session else None), raw)
         return result
