@@ -154,6 +154,25 @@ class Store(NoteRouting):
                 return None
             if session := self.get_chat_session(db, cid, token):
                 return session
+            if isinstance(token, str) and token:
+                row = db.execute(
+                    "SELECT cs.chat_path, cs.token, cs.mode, cs.revision "
+                    "FROM chat_sessions cs "
+                    "JOIN connections target ON target.id=? "
+                    "JOIN current_links cl_target ON cl_target.cid=target.id "
+                    "JOIN current_links cl_src ON cl_src.cid=cs.cid AND cl_src.instance=cl_target.instance "
+                    "JOIN connections src ON src.id=cs.cid "
+                    "WHERE cs.token=? AND target.label LIKE 'Gemini%' AND src.label LIKE 'Gemini%' "
+                    "LIMIT 1",
+                    (cid, token),
+                ).fetchone()
+                if row:
+                    return {
+                        "path": row["chat_path"],
+                        "token": row["token"],
+                        "mode": row["mode"],
+                        "revision": row["revision"],
+                    }
         raise PermissionError(self._text("session.ticket_required"))
 
     def set_chat_mode(self, instance, cid, path, mode):

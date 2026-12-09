@@ -9680,15 +9680,21 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
             type: "button",
             class: "gb-bar-btn gb-bar-icon-btn",
             "data-action": "fill-chat-ticket",
+            disabled: state.activatingConnector,
             "aria-label": tr("overlay.barFillTicket"),
             title: tr("overlay.barFillTicketTitle"),
           },
           [svgIcon("key", 13)]
         );
-        fill.addEventListener("click", event => {
+        fill.addEventListener("click", (event) => {
           if (transport.mode === "extension" && !event.isTrusted) return;
-          fillCurrentChatTicket(location.pathname, state.selectedConnectionId)
-            .catch(err => showToast(err.message, "error"));
+          triggerActivateConnector()
+            .then((res) => {
+              if (res?.status === "menu_timeout") {
+                return fillCurrentChatTicket(location.pathname, state.selectedConnectionId);
+              }
+            })
+            .catch((err) => showToast(err.message, "error"));
         });
         right.append(fill);
       }

@@ -794,7 +794,7 @@ export default Object.freeze({
   "overlay.barDeactivateAria": "Deactivate: {name}",
   "overlay.barActivateAria": "Activate tool: {name}",
   "overlay.barFillTicket": "Insert token",
-  "overlay.barFillTicketTitle": "Insert token: append this session's token to your draft to send; once enabled, every call requires it.",
+  "overlay.barFillTicketTitle": "Re-attach tool & token: attach the connector and insert this session's token into your draft to send.",
   "overlay.barNotesAriaCount": "Notes ({count} queued)",
   "overlay.barNotesTitleCount": "Live notes: {count} queued for delivery",
   "overlay.barNotesTitle": "Live notes: send follow-up notes or steer instructions while Gemini is running",

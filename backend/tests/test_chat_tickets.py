@@ -38,6 +38,28 @@ class ChatTicketTests(unittest.TestCase):
                 store.check_chat_ticket("other", token)
             store.check_chat_ticket("other", None)
 
+    def test_sibling_gemini_oauth_links_share_ticket_on_same_origin(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = Store(Path(folder) / "store.db")
+            store.sync_links("origin-a", {
+                "link-a1": "Gemini · 11111111",
+                "link-a2": "Gemini · 22222222",
+                "cli-1": "CLI",
+            })
+            token = store.chat_ticket("origin-a", "link-a1", "/app/chat-1")["sessionToken"]
+            exact = store.check_chat_ticket("link-a1", token)
+            self.assertEqual(exact["path"], "/app/chat-1")
+            sibling = store.check_chat_ticket("link-a2", token)
+            self.assertEqual(sibling["path"], "/app/chat-1")
+            self.assertEqual(sibling["token"], token)
+            with self.assertRaises(PermissionError):
+                store.check_chat_ticket("link-a2", "GB-0000-0000-0000")
+            with self.assertRaises(PermissionError):
+                store.check_chat_ticket("cli-1", token)
+            store.sync_links("origin-b", {"link-b1": "Gemini · 33333333"})
+            with self.assertRaises(PermissionError):
+                store.check_chat_ticket("link-b1", token)
+
     def test_missing_ticket_precedes_effects_and_note_delivery(self):
         with tempfile.TemporaryDirectory() as folder:
             state, project = Path(folder) / "state", Path(folder) / "demo"

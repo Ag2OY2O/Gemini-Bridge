@@ -794,7 +794,7 @@ export default Object.freeze({
   "overlay.barDeactivateAria": "取消激活：{name}",
   "overlay.barActivateAria": "激活工具：{name}",
   "overlay.barFillTicket": "填入凭证",
-  "overlay.barFillTicketTitle": "填入凭证：将本会话凭证追加到草稿，由你发送；启用后每次调用均需携带。",
+  "overlay.barFillTicketTitle": "重注工具与凭证：挂载当前工具并填入本会话凭证到草稿，由你发送。",
   "overlay.barNotesAriaCount": "插话（{count} 条排队中）",
   "overlay.barNotesTitleCount": "中途插话：当前有 {count} 条排队等待送达",
   "overlay.barNotesTitle": "中途插话：向正在执行的 Gemini 发送补充或转向指令",
