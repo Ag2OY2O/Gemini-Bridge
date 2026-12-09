@@ -47,7 +47,8 @@ def dashboard(directory, store, instance, service):
         )
         capabilities = dict(data.get("capabilities", {}), workspaceAdd=bool(data.get("workspaceEndpoint")),
                             workspaceRemove=bool(data.get("workspaceEndpoint")),
-                            pathReveal=bool(data.get("revealSupported")) and desktop_available()) if store else {}
+                            pathReveal=bool(data.get("revealSupported")) and desktop_available(),
+                            fileCards=bool(data.get("fileCardsSupported")) and desktop_available()) if store else {}
         plugins = data.get("plugins", []) if store else []
         for name, p in list(data["projects"].items())[:64]:
             projects.append(
@@ -95,6 +96,8 @@ def dispatch(request, directory=None):
             "projects.add": {"path"},
             "projects.remove": {"projectId"},
             "path.reveal": {"path"},
+            "fileCards.resolve": {"fileRef", "chatPath"},
+            "fileCards.reveal": {"fileRef", "chatPath"},
             "policy.save": {"projectId", "policy", "revision"},
             "approvals.list": set(),
             "approvals.decide": {"id", "decision"},
@@ -154,6 +157,13 @@ def dispatch(request, directory=None):
             if not isinstance(request["id"], str):
                 return error("invalid_request", t("native.note_id", directory=directory))
             data = {"note": store.cancel_note(request["id"])}
+        elif op in ("fileCards.resolve", "fileCards.reveal"):
+            catalog = store.catalog(instance)
+            if not catalog.get("fileCardsSupported"):
+                return error("unavailable", t("workspace.update_helper", directory=directory))
+            message = {"op": "fileCards.resolve", "fileRef": request["fileRef"], "chatPath": request["chatPath"]}
+            target = native_workspace_request(catalog, message, directory=directory)
+            data = show_target(target, directory=directory) if op == "fileCards.reveal" else target
         elif op == "path.reveal":
             catalog = store.catalog(instance)
             if not catalog.get("revealSupported"):

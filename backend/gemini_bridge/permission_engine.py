@@ -572,6 +572,8 @@ class Permissions:
             self.remember_handle(raw["job_id"], "task", cid, scope)
         if plugin_tool and plugin_tool.on_result:
             plugin_tool.on_result(self, cid, name, scope, raw)
+        if file_cards := getattr(self, "file_cards", None):
+            file_cards.publish(name, raw, session)
         converted = tool.fn_metadata.convert_result(raw)
         if isinstance(converted, types.CallToolResult):
             result = converted

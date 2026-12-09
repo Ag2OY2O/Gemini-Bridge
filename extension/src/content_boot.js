@@ -107,6 +107,13 @@
       }
       return sendOp("path.reveal", { path, projectId });
     },
+    resolveFileCard: (fileRef, chatPath) => sendOp("fileCards.resolve", { fileRef, chatPath }),
+    revealFileCard: async (fileRef, chatPath) => {
+      if (!navigator.userActivation?.isActive) {
+        throw Object.assign(new Error("请点击文件卡片上的打开位置按钮。"), { code: "invalid_request" });
+      }
+      return sendOp("fileCards.reveal", { fileRef, chatPath });
+    },
     addWorkspace: (path, name = "", makeDefault = false) => sendOp("projects.add", { path, name, makeDefault }),
     removeWorkspace: (projectId) => sendOp("projects.remove", { projectId }),
     getDashboard: () => sendOp("dashboard.get"),

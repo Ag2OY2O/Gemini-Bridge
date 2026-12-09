@@ -51,6 +51,7 @@
     "command": true,
     "workspaceAdd": true,
     "pathReveal": true,
+    "fileCards": true,
     "uiLanguage": true
   },
   "uiLanguage": {
@@ -205,6 +206,15 @@
   - 启动文件管理器后立即返回，不阻塞原生通道响应。
 - 成功响应 `data`：`{ "path": "<resolved_abs_path>", "kind": "file" | "directory", "revealed": true }`。
 - 常见错误码：格式非法/受保护路径返回 `invalid_path`；目标不存在返回 `not_found`；超出允许工作区范围返回 `outside_workspace`；宿主离线或桌面环境无法唤起文件管理器返回 `unavailable`。
+
+#### 2.8.1 `fileCards.resolve` 与 `fileCards.reveal`
+- 请求：
+  - 校验：`{ "v": 1, "op": "fileCards.resolve", "fileRef": "gbf_<32位小写十六进制>", "chatPath": "/app/<chat_id>" }`
+  - 定位：`{ "v": 1, "op": "fileCards.reveal", "fileRef": "gbf_<32位小写十六进制>", "chatPath": "/app/<chat_id>" }`
+- 仅在 `dashboard.get` 声明 `capabilities.fileCards === true` 时启用。`fileRef` 由本机 MCP 工具返回结果颁布，绑定当前聊天会话路径 `chatPath`（前端必须取当前 Gemini 标签页的 `location.pathname`，绝不采信模型输出的路径）。
+- 前端仅识别已生成完毕的 Gemini 回复中首行为 `GB_FILES_V1`、其余为严格 JSON `{"files":[{"label":"...","fileRef":"gbf_<32位小写十六进制>"}]}`（1–8 条且 `fileRef` 不重复）的独立代码块；全部条目通过 `fileCards.resolve` 后才原地隐藏该代码块并渲染文件卡片，任意失败均保留原文、不猜路径、不回退旧版正文路径扫描。
+- 仅在真实用户点击卡片时用相同 `{ fileRef, chatPath }` 调用 `fileCards.reveal`；定位行为与 `path.reveal` 一致（仅在文件管理器中高亮选中，绝不执行）。
+- `fileCards.resolve` 成功响应 `data`：`{ "path": "<resolved_abs_path>", "kind": "file" | "directory" }`；`fileCards.reveal` 成功响应 `data`：`{ "path": "<resolved_abs_path>", "kind": "file" | "directory", "revealed": true }`。
 
 ---
 

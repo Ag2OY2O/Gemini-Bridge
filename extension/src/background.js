@@ -6,6 +6,8 @@ import {
   cancelNote,
   chatTicket,
   removeWorkspace,
+  resolveFileCard,
+  revealFileCard,
   revealPath,
   decideApproval,
   enqueueNote,
@@ -209,6 +211,10 @@ async function handleOperation(message, sender) {
       return getDashboard();
     case "path.reveal":
       return revealPath(message.path, message.projectId);
+    case "fileCards.resolve":
+      return resolveFileCard(message.fileRef, message.chatPath);
+    case "fileCards.reveal":
+      return revealFileCard(message.fileRef, message.chatPath);
     case "projects.add":
       return addWorkspace(message.path, message.name, message.makeDefault);
     case "projects.remove":

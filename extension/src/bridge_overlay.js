@@ -142,6 +142,10 @@ const ICON_PATHS = {
   folder: [
     ["path", { d: "M3.5 7.5a2 2 0 0 1 2-2h4.2l1.8 2H18.5a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-9Z" }],
   ],
+  file: [
+    ["path", { d: "M6.5 3.5h7.5l4.5 4.5v12.5a1.5 1.5 0 0 1-1.5 1.5h-10.5a1.5 1.5 0 0 1-1.5-1.5V5a1.5 1.5 0 0 1 1.5-1.5Z" }],
+    ["path", { d: "M14 3.5V8h4.5" }],
+  ],
   message: [
     ["path", { d: "M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1 1 21 12Z" }],
   ],
@@ -150,6 +154,79 @@ const ICON_PATHS = {
     ["path", { d: "M10.8 12.2L20 3M16.5 6.5l2.5 2.5M14 9l2 2" }],
   ],
 };
+
+// Seti UI (MIT, jesseweed/seti-ui / VS Code theme-seti) 风格文件类型图标
+const SETI_FILE_ICONS = {
+  default: { vb: "0 0 24 24", c: "#8fa1b3", d: ["M6 2.8h7.4L19 8.4V19.6A1.6 1.6 0 0 1 17.4 21.2H6.6A1.6 1.6 0 0 1 5 19.6V4.4A1.6 1.6 0 0 1 6.6 2.8Zm.8 1.8v14.8h10.4V9.4h-4.6V4.6H6.8Zm2 6.8h6.4v1.4H8.8v-1.4Zm0 3.2h4.8V16H8.8v-1.4Z"] },
+  python: { vb: "0 0 32 32", c: "#4ec9b0", d: ["M15.6 15.5h-2c-1.4 0-2.3.9-2.3 2.3v1.8c0 .2-.1.3-.3.3h-.9c-.9 0-1.6-.4-2-1.2-.3-.6-.5-1.2-.5-1.8-.1-1.1-.1-2.2.3-3.3.3-.9.9-1.6 1.9-1.8h5.8c.1 0 .3 0 .3-.1v-.5s-.2-.1-.3-.1h-3.4c-.3 0-.4-.1-.4-.4V9.4c0-.7.3-1.2.9-1.4.5-.2 1-.4 1.5-.5 1.2-.2 2.4-.2 3.6.1.5.1 1 .3 1.4.6.4.4.7.8.6 1.4v3.6c0 1.4-.8 2.2-2.2 2.2-.7.1-1.4.1-2 .1zm-2.8-6c0 .4.3.8.8.8.4 0 .8-.4.8-.8s-.4-.7-.8-.8c-.5 0-.8.4-.8.8zm3.6 7h2c1.4 0 2.3-.9 2.3-2.3v-1.8c0-.2.1-.3.3-.3h.9c.9 0 1.6.4 2 1.2.3.6.5 1.2.5 1.8.1 1.1.1 2.2-.3 3.3-.3.9-.9 1.6-1.9 1.8h-5.8c-.1 0-.3 0-.3.1v.5s.2.1.3.1h3.4c.3 0 .4.1.4.4v1.3c0 .7-.3 1.2-.9 1.4-.5.2-1 .4-1.5.5-1.2.2-2.4.2-3.6-.1-.5-.1-1-.3-1.4-.6-.4-.4-.7-.8-.6-1.4v-3.6c0-1.4.8-2.2 2.2-2.2.7-.1 1.4-.1 2-.1zm2.8 6c0-.4-.3-.8-.8-.8-.4 0-.8.4-.8.8s.4.7.8.8c.5 0 .8-.4.8-.8z"] },
+  javascript: { vb: "0 0 32 32", c: "#e5c07b", d: ["M11.4 10h2.7v7.6c0 3.4-1.6 4.6-4.3 4.6-.6 0-1.5-.1-2-.3l.3-2.2c.4.2.9.3 1.4.3 1.1 0 1.9-.5 1.9-2.4V10zm5.1 9.2c.7.4 1.9.8 3 .8 1.3 0 1.9-.5 1.9-1.3s-.6-1.2-2-1.7c-2-.7-3.3-1.8-3.3-3.6 0-2.1 1.7-3.6 4.6-3.6 1.4 0 2.4.3 3.1.6l-.6 2.2c-.5-.2-1.3-.6-2.5-.6s-1.8.5-1.8 1.2c0 .8.7 1.1 2.2 1.7 2.1.8 3.1 1.9 3.1 3.6 0 2-1.6 3.7-4.9 3.7-1.4 0-2.7-.4-3.4-.7l.6-2.3z"] },
+  typescript: { vb: "0 0 32 32", c: "#519aba", d: ["M15.6 11.8h-3.4V22H9.7V11.8H6.3V10h9.2v1.8zm7.7 7.1c0-.5-.2-.8-.5-1.1-.3-.3-.9-.5-1.7-.8-1.4-.4-2.5-.9-3.3-1.5-.7-.6-1.1-1.3-1.1-2.3 0-1 .4-1.8 1.3-2.4.8-.6 1.9-.9 3.2-.9 1.3 0 2.4.4 3.2 1.1.8.7 1.2 1.6 1.2 2.6h-2.3c0-.6-.2-1-.6-1.4-.4-.3-.9-.5-1.6-.5-.6 0-1.1.1-1.5.4-.4.3-.5.7-.5 1.1 0 .4.2.7.6 1 .4.3 1 .5 2 .8 1.3.4 2.3.9 3 1.5.7.6 1 1.4 1 2.4s-.4 1.9-1.2 2.4c-.8.6-1.9.9-3.2.9-1.3 0-2.5-.3-3.4-1s-1.5-1.6-1.4-2.9h2.4c0 .7.2 1.2.7 1.6.4.3 1.1.5 1.8.5s1.2-.1 1.5-.4c.2-.3.4-.7.4-1.1z"] },
+  json: { vb: "0 0 32 32", c: "#e5c07b", d: ["M7.5 15.1c1.5 0 1.7-.8 1.7-1.5 0-.6-.1-1.1-.1-1.7S9 10.7 9 10.2c0-2.1 1.3-3 3.4-3h.8v1.9h-.4c-1 0-1.3.6-1.3 1.6 0 .4.1.8.1 1.3 0 .4.1.9.1 1.5 0 1.7-.7 2.3-1.9 2.6 1.2.3 1.9.9 1.9 2.6 0 .6-.1 1.1-.1 1.5 0 .4-.1.9-.1 1.2 0 1 .3 1.6 1.3 1.6h.4v1.9h-.8c-2 0-3.3-.8-3.3-3 0-.6 0-1.1.1-1.7.1-.6.1-1.2.1-1.7 0-.6-.2-1.5-1.7-1.5l-.1-1.9zm17 1.7c-1.5 0-1.7.9-1.7 1.5s.1 1.1.1 1.7c.1.6.1 1.2.1 1.7 0 2.2-1.4 3-3.4 3h-.8V23h.4c1 0 1.3-.6 1.3-1.6 0-.4 0-.8-.1-1.2 0-.5-.1-1-.1-1.5 0-1.7.7-2.3 1.9-2.6-1.2-.3-1.9-.9-1.9-2.6 0-.6.1-1.1.1-1.5.1-.5.1-.9.1-1.3 0-1-.4-1.5-1.3-1.6h-.4V7.2h.8c2.1 0 3.4.9 3.4 3 0 .6-.1 1.1-.1 1.7-.1.6-.1 1.2-.1 1.7 0 .7.2 1.5 1.7 1.5v1.7z"] },
+  yml: { vb: "0 0 32 32", c: "#c678dd", d: ["M17.1 19.3c-.5 0-.8.1-1.1.1h-1.8c.4-4.3.7-8.5 1.1-12.8 1.2 0 2.2-.1 3.2 0 .3 0 .7.5.6.8-.3 2.3-.8 4.7-1.2 7-.2 1.6-.5 3.2-.8 4.9zm.4 4c.1 1.1-.8 2.1-2.1 2.2-1.3.1-2.5-.7-2.6-1.8-.1-1.2.8-2.1 2.2-2.2 1.4-.1 2.4.6 2.5 1.8z"] },
+  html: { vb: "0 0 32 32", c: "#e37933", d: ["M8 15l6-5.6V12l-4.5 4 4.5 4v2.6L8 17v-2zm16 2.1l-6 5.6V20l4.6-4-4.6-4V9.3l6 5.6v2.2z"] },
+  css: { vb: "0 0 32 32", c: "#519aba", d: ["M10.3 23.3l.8-4H8.6v-2.1h3l.5-2.5H9.5v-2.1h3.1l.8-3.9h2.8l-.8 3.9h2.8l.8-3.9h2.8l-.8 3.9h2.5v2.1h-2.9l-.6 2.5h2.6v2.1h-3l-.8 4H16l.8-4H14l-.8 4h-2.9zm6.9-6.1l.5-2.5h-2.8l-.5 2.5h2.8z"] },
+  java: { vb: "0 0 32 32", c: "#e06c75", d: ["M22.0025 18.236C21.98 19 22.0212 20.0151 21.7215 20.8764C21.4593 21.7378 21.0099 22.5056 20.3732 23.1797C19.7366 23.8165 19.0062 24.3034 18.1823 24.6404C17.3583 24.94 16.73 25 15.598 25C14.466 25 13.4631 24.8839 12.4519 24.4718C11.4781 24.0224 10.6542 23.3857 9.98 22.5618L12.0025 19.9776C12.4145 20.5018 12.9201 20.9139 13.5193 21.2136C14.1186 21.5131 14.774 21.663 15.4856 21.663C16.4219 21.663 17.1523 21.3632 17.6766 20.764C18.201 20.1274 18.4631 19.191 18.4631 17.9551V7H22.0025V18.236Z"] },
+  c: { vb: "0 0 32 32", c: "#519aba", d: ["M22.3 22.9q-1.07.572-2.22.863-1.14.292-2.39.292-3.73 0-5.91-2.16-2.18-2.17-2.18-5.89 0-3.72 2.18-5.89 2.18-2.18 5.91-2.18 1.24 0 2.39.292 1.16.291 2.22.863v3.22q-1.08-.76-2.12-1.11-1.03-.353-2.18-.353-2.07 0-3.24 1.37-1.18 1.37-1.18 3.79 0 2.4 1.18 3.78 1.18 1.37 3.24 1.37 1.14 0 2.18-.354 1.04-.354 2.12-1.11z"] },
+  cpp: { vb: "0 0 32 32", c: "#519aba", d: ["M8.3 15.5c0-1.3.2-2.4.6-3.4.4-1 .9-1.8 1.6-2.5.7-.7 1.5-1.2 2.4-1.6s1.9-.5 2.9-.5 1.9.2 2.7.6c.8.4 1.5.9 2 1.4L18.3 12c-.4-.3-.7-.6-1.1-.7s-.8-.3-1.4-.3c-.5 0-.9.1-1.3.3-.4.2-.8.5-1.1.9s-.5.8-.7 1.4c-.2.6-.3 1.2-.3 1.9 0 1.5.3 2.6 1 3.3.7.8 1.5 1.2 2.6 1.2.5 0 1-.1 1.4-.3.4-.2.8-.5 1.1-.9l2.2 2.5c-.7.8-1.4 1.3-2.2 1.7-.8.4-1.7.6-2.7.6s-2-.2-2.9-.5-1.7-.8-2.4-1.5-1.1-1.7-1.5-2.7c-.5-1-.7-2.1-.7-3.4z","M18.2 12.9h-1.4v1.7h-1.6V16h1.6v1.8h1.4V16h1.6v-1.4h-1.6v-1.7zm6 1.6v-2h-1.7v2h-1.9v1.7h1.9v2.1h1.7v-2.1h1.9v-1.7h-1.9z"] },
+  image: { vb: "0 0 32 32", c: "#c678dd", d: ["M21.3 17.2c1 0 1.8-.8 1.8-1.8s-.8-1.8-1.8-1.8-1.8.8-1.8 1.8.8 1.8 1.8 1.8zm-11.1-5.5v12.4h15.3V11.7H10.2zm.7.7h13.9v10.8l-3.6-4.1-2.2 2.6-4.4-4.7-3.7 4.6v-9.2zm9.8-4.5H6.5v10.8h1.9V9.6h12.3V7.9z"] },
+  zip: { vb: "0 0 1200 1000", c: "#98c379", d: ["M846.4 813.2H353.6c-8.2 0-15-6.8-15-15v-595c0-8.2 6.8-15 15-15h492.7c8.2 0 15 6.8 15 15v595c.1 8.3-6.7 15-14.9 15z","M589.5 186.8h20.9v380.3h-20.9z","M594.7 210h61.6v20.8h-61.6zm0 43.4h61.6v20.8h-61.6zm0 43.4h61.6v20.8h-61.6zm0 43.4h61.6V361h-61.6zm0 44.1h61.6v20.8h-61.6zm0 43.4h61.6v20.8h-61.6zm0 43.4h61.6v20.8h-61.6zm0 43.4h61.6v20.8h-61.6z","M542 230.2h61.6V251H542zm0 43.4h61.6v20.8H542zm0 43.3h61.6v20.8H542zm0 44.2h61.6v20.8H542zm0 43.4h61.6v20.8H542zm0 43.4h61.6v20.8H542zm0 43.4h61.6v20.8H542zm0-304.5h61.6v20.8H542zm0 347.8h61.6v20.8H542zm132.3 160.8c-3.5-26.4-8.8-52.7-13.3-79-.2-1-.5-1.9-.9-2.9-6.7-14.5-24.6-20.7-60-20.5-35.5-.3-53.4 6-60 20.5-.4.9-.8 1.9-.9 2.9-4.5 26.3-9.8 52.6-13.3 79-2.5 18.8 13.7 30.7 41.1 31.8 10.8.4 21.7-.3 32.5 0h1.2c10.8-.2 21.7.5 32.5 0 27.4-1.1 43.6-13 41.1-31.8zM601 666.2h-2c-19.6.1-33.2-9.9-33.6-24.7-.4-15.4 13.8-26.3 34-26v.1h1.2v-.1c20.2-.3 34.4 10.5 34 26-.4 14.8-14 24.8-33.6 24.7z"] },
+  xml: { vb: "0 0 32 32", c: "#e37933", d: ["M9.7 9.6c7.2-.1 12.9 6.2 12.7 12.7h-2.6c-.1-2.8-1-5.1-2.9-7.1s-4.4-2.9-7.1-2.9c-.1-.9-.1-1.8-.1-2.7zm8.6 12.8h-2.6c-.1-.5-.2-1.1-.3-1.6-.8-2.4-2.3-3.8-4.8-4.3-.2-.1-.4-.1-.7-.1-.2 0-.2-.1-.2-.2v-2.5c2.1 0 3.9.7 5.5 2 2 1.8 3 4 3.1 6.7zm-5.1-1.8c0 1-.8 1.8-1.8 1.8s-1.7-.8-1.8-1.8c0-1 .8-1.8 1.8-1.8s1.8.8 1.8 1.8z"] },
+  db: { vb: "0 0 32 32", c: "#f55385", d: ["M16.4 14c-2.4 0-4.7-.1-7-.6-.6-.1-1.1-.4-1.7-.6-.3-.1-.4-.3-.4-.6V8.7c0-.2.1-.4.3-.4.7-.3 1.3-.6 2-.7C12.1 7 14.5 7 17 7c2 0 4.1.2 6 .7.4.1.9.3 1.3.5.3.1.4.3.4.6v3.5c0 .2-.2.4-.3.5-.4.2-.8.4-1.2.5-1.4.2-2.8.5-4.2.6-.9.1-1.8 0-2.6.1zm8.3.2v3.6c0 .2-.3.5-.5.5-.6.2-1.3.5-1.9.6-2.8.5-5.7.6-8.6.5-1.6-.1-3.3-.2-4.9-.7-.4-.1-.8-.3-1.2-.5-.2-.1-.3-.3-.3-.5v-3.5c2.9 1 5.8 1.1 8.7 1.1 2.9.1 5.8-.1 8.7-1.1zm0 5.6v3.5c0 .2-.3.5-.5.6-.8.3-1.6.6-2.4.7-4 .6-8 .6-12.1-.1-.7-.1-1.4-.4-2-.6-.3-.1-.4-.3-.4-.7v-3.4c2.8 1 5.7 1.1 8.7 1.1 2.9 0 5.8-.1 8.7-1.1z"] },
+  git: { vb: "0 0 32 32", c: "#f05032", d: ["M7 16.2v-.3c.1-.5.4-.7.7-1.1l4.8-4.8.2-.2s.1 0 .1.1l1.8 1.8c.1.1.1.2 0 .3-.1.6.1 1.2.6 1.5.2.1.2.2.2.4v4.4c0 .2-.1.3-.2.4-.5.3-.8.9-.6 1.5.2.6.7 1 1.3 1 .6 0 1.1-.4 1.3-.9.2-.6 0-1.2-.5-1.6-.2-.1-.2-.2-.2-.4v-4.5h.1l1.6 1.6c.1.1.1.2.1.2v.6c.1.8.8 1.3 1.6 1.2.8-.1 1.4-.9 1.2-1.7-.1-.7-.9-1.2-1.6-1.1-.1 0-.2 0-.4-.1l-1.7-1.7c-.1-.1-.1-.2-.1-.3.2-.9-.7-1.8-1.6-1.6-.1 0-.3 0-.3-.1-.6-.6-1.2-1.2-1.8-1.7-.1-.1-.1-.2 0-.3.5-.4.9-.9 1.3-1.3.6-.6 1.2-.6 1.8 0l7.6 7.6c.6.6.6 1.2 0 1.8L17 24.2c-.3.3-.6.7-1.1.8h-.2c-.2-.1-.5-.2-.7-.4-.6-.6-1.3-1.2-1.9-1.9l-5.5-5.5c-.1-.3-.5-.6-.6-1z"] },
+  docker: { vb: "0 0 32 32", c: "#519aba", d: ["M14.5 8.6h2v2h-2zm0 2.3h2v2h-2zm0 2.4h2v2h-2zm-2.3-2.4h2v2h-2zm0 2.4h2v2h-2zm-2.4-2.4h2v2h-2zm0 2.4h2v2h-2zm-2.3 0h2v2h-2zm9.4 0h2v2h-2z","M27.1 13.6c-.4-.1-.9-.2-1.3-.2-.5.1-.8-.1-1-.6-.2-.5-.5-.9-.9-1.2-.6-.7-1.2-.5-1.5.3-.2.7-.2 1.5-.1 2.2.2.9.1 1.1-.8 1.3-1.1.3-16.3.2-16.3.2-.2 0-.3.5-.3 1s.1 2 .4 2.7c1 2.2 2.7 3.8 5.2 4H15c2.9-.1 5.2-1.5 7.2-3.6.8-.9 1.5-1.9 2-3 .2-.4.5-.6.9-.7.7-.1 1.3-.2 1.8-.6.1-.2.3-.4.4-.5.7-.5.6-1.1-.2-1.3zm-14.9 5.1c.4 0 .8.3.8.8s-.3.8-.8.8c-.4 0-.8-.3-.8-.8s.4-.8.8-.8zm-4.9 2.2c.8-.1 1.6.1 2.3-.1.9-.3 1.6-.2 2.1.8.3.6 1 .9 1.7 1.3-2.2.3-4.6-.5-6.1-2z"] },
+  config: { vb: "0 0 32 32", c: "#8fa1b3", d: ["M24.5 17.3c-.4-.1-.8-.3-1.1-.4 0-.7-.1-1.3-.1-2 0-.1.1-.1.1-.2.4-.2.7-.3 1.1-.5.4-.2.5-.6.4-1-.3-.7-.6-1.3-.9-2-.2-.4-.6-.6-1-.4-.4.2-.7.3-1.1.5-.1 0-.2 0-.2-.1-.2-.3-.5-.5-.7-.7-.2-.2-.5-.4-.7-.6.2-.4.3-.8.5-1.2.2-.5 0-.9-.5-1.1-.6-.1-1.3-.4-1.9-.6-.5-.2-.9 0-1.1.5-.1.4-.3.8-.4 1.1-.7 0-1.3.1-2 .1-.1 0-.1-.1-.2-.1-.2-.4-.3-.7-.5-1.1-.2-.4-.6-.5-1-.4-.7.3-1.3.6-2 .9-.4.2-.6.6-.4 1 .2.4.3.7.5 1.1 0 .1 0 .2-.1.2-.2.2-.4.3-.5.5-.3.3-.5.6-.8.9-.4-.1-.8-.3-1.1-.4-.5-.2-.9 0-1.1.5-.2.5-.5 1.2-.7 1.8-.2.6-.1.9.5 1.1.4.1.8.3 1.1.4 0 .7.1 1.3.1 2 0 .1-.1.1-.1.2-.4.2-.7.3-1.1.5-.4.2-.5.6-.4 1 .3.7.6 1.3.9 2 .2.4.6.6 1 .4.4-.2.7-.3 1.1-.5.1 0 .2 0 .2.1.2.3.5.5.7.7.2.2.5.4.7.6-.2.4-.3.8-.5 1.2-.2.5 0 .9.5 1.1.6.2 1.2.5 1.9.7.6.2.9.1 1.1-.5.1-.4.3-.8.4-1.1.7 0 1.3-.1 2-.1.1 0 .1.1.2.1.2.4.3.7.5 1.1.2.4.6.5 1 .4.7-.3 1.3-.6 2-.9.4-.2.6-.6.4-1-.2-.4-.3-.7-.5-1.1 0-.1 0-.2.1-.2.3-.2.5-.5.7-.7.2-.2.4-.5.6-.7.4.1.8.3 1.1.4.5.2.9 0 1.1-.5.2-.6.5-1.2.7-1.9.2-.5.1-.9-.5-1.1zm-7 2.1c-1.9.8-4 0-4.9-1.9-.8-1.9 0-4 1.9-4.9 1.9-.8 4 0 4.9 1.9.8 1.9 0 4-1.9 4.9z"] },
+  markdown: { vb: "0 0 24 24", c: "#519aba", d: ["M2.5 17V7h2.3l3.2 4.3L11.2 7h2.3v10h-2.1v-6.4L8 15l-3.4-4.4V17H2.5Zm16.5-10v6.6h2.7L18 17.8l-3.7-4.2H17V7h2Z"] },
+  shell: { vb: "0 0 24 24", c: "#67c26f", d: ["M4.2 6.8 11.4 12l-7.2 5.2 1.3 1.7L14.5 12 5.5 5.1 4.2 6.8ZM13 17h7.5v2H13v-2Z"] },
+  folder: { vb: "0 0 24 24", c: "#e3b341", d: ["M3.5 6.5A2 2 0 0 1 5.5 4.5h4.1l1.9 2H18.5a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-11Z"] },
+};
+
+function resolveSetiFileIconKey(label, kind) {
+  if (kind === "directory") return "folder";
+  const name = String(label ?? "").trim().toLowerCase();
+  if (!name) return "default";
+  if (name === "dockerfile" || name.startsWith("dockerfile.")) return "docker";
+  if (name.startsWith(".git")) return "git";
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return "default";
+  const ext = name.slice(dot + 1);
+  if (ext === "py" || ext === "pyw" || ext === "pyi") return "python";
+  if (ext === "js" || ext === "mjs" || ext === "cjs" || ext === "jsx") return "javascript";
+  if (ext === "ts" || ext === "mts" || ext === "cts" || ext === "tsx") return "typescript";
+  if (ext === "md" || ext === "mdx" || ext === "markdown") return "markdown";
+  if (ext === "sh" || ext === "bash" || ext === "zsh" || ext === "bat" || ext === "cmd" || ext === "ps1") return "shell";
+  if (ext === "json" || ext === "jsonc" || ext === "jsonl") return "json";
+  if (ext === "yml" || ext === "yaml") return "yml";
+  if (ext === "html" || ext === "htm") return "html";
+  if (ext === "css" || ext === "scss" || ext === "less") return "css";
+  if (ext === "java" || ext === "kt") return "java";
+  if (ext === "c" || ext === "h") return "c";
+  if (ext === "cpp" || ext === "cc" || ext === "cxx" || ext === "hpp") return "cpp";
+  if (ext === "png" || ext === "jpg" || ext === "jpeg" || ext === "webp" || ext === "gif" || ext === "svg" || ext === "ico") return "image";
+  if (ext === "zip" || ext === "tar" || ext === "gz" || ext === "7z" || ext === "rar" || ext === "xpi") return "zip";
+  if (ext === "xml" || ext === "plist" || ext === "xaml") return "xml";
+  if (ext === "sql" || ext === "db" || ext === "sqlite" || ext === "sqlite3") return "db";
+  if (ext === "toml" || ext === "ini" || ext === "cfg" || ext === "conf" || ext === "env") return "config";
+  return "default";
+}
+
+function setiFileIcon(label, kind, size = 16) {
+  const key = resolveSetiFileIconKey(label, kind);
+  const spec = SETI_FILE_ICONS[key] ?? SETI_FILE_ICONS.default;
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("viewBox", spec.vb);
+  svg.setAttribute("fill", spec.c);
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("data-gb-seti-icon", key);
+  for (const d of spec.d) {
+    const p = document.createElementNS(ns, "path");
+    p.setAttribute("d", d);
+    svg.append(p);
+  }
+  return svg;
+}
 
 function svgIcon(name, size = 14, extraClass = "") {
   const ns = "http://www.w3.org/2000/svg";
@@ -4795,6 +4872,52 @@ const USER_MESSAGE_SELECTOR =
 const MODEL_REPLY_SELECTOR =
   'model-response, message-content, .model-response-text, .msg-model, [data-message-author-role="model"], [data-message-author-role="assistant"]';
 
+const FILE_CARD_REF_RE = /^gbf_[0-9a-f]{32}$/;
+const FILE_CARD_MAX_ITEMS = 8;
+
+export function parseFileCardsBlock(rawText) {
+  const normalized = String(rawText ?? "").replace(/\r\n?/g, "\n").replace(/^\n+/, "");
+  const nl = normalized.indexOf("\n");
+  if (nl === -1) {
+    return normalized.trim() === "GB_FILES_V1" ? { valid: false } : null;
+  }
+  const firstLine = normalized.slice(0, nl).trim();
+  if (firstLine !== "GB_FILES_V1") return null;
+  const body = normalized.slice(nl + 1).trim();
+  if (!body) return { valid: false };
+  let parsed;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return { valid: false };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { valid: false };
+  }
+  if (!Array.isArray(parsed.files) || parsed.files.length === 0 || parsed.files.length > FILE_CARD_MAX_ITEMS) {
+    return { valid: false };
+  }
+  const seen = new Set();
+  const files = [];
+  for (const item of parsed.files) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      return { valid: false };
+    }
+    if (typeof item.fileRef !== "string" || !FILE_CARD_REF_RE.test(item.fileRef)) {
+      return { valid: false };
+    }
+    if (seen.has(item.fileRef)) {
+      return { valid: false };
+    }
+    if (typeof item.label !== "string" || !item.label.trim()) {
+      return { valid: false };
+    }
+    seen.add(item.fileRef);
+    files.push({ label: item.label.trim(), fileRef: item.fileRef });
+  }
+  return { valid: true, files };
+}
+
 export function isCodeInModelReply(codeEl) {
   if (!codeEl || typeof codeEl.closest !== "function") return false;
   if (codeEl.closest(USER_MESSAGE_SELECTOR)) return false;
@@ -5100,6 +5223,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     hijackStyle.id = "gemini-bridge-hijack-style";
     hijackStyle.textContent =
       '[data-gb-hijacked="1"]{display:none !important;}' +
+      '[data-gb-file-cards-hidden="1"]{display:none !important;}' +
       '[data-gb-hijacked="clicking"]{position:fixed !important;left:-9999px !important;top:-9999px !important;opacity:0 !important;pointer-events:none !important;}' +
       '[data-gb-chat-scroller="1"]::after{content:"";display:block;width:100%;height:var(--gb-chat-clearance,0px);flex:0 0 auto;pointer-events:none;}' +
       '[data-gb-activating-mention="1"] .cdk-overlay-container,[data-gb-activating-mention="1"] .cdk-overlay-pane,[data-gb-activating-mention="1"] [role="menu"],[data-gb-activating-mention="1"] [role="listbox"]{opacity:0 !important;pointer-events:none !important;transition:none !important;animation:none !important;}' +
@@ -5110,7 +5234,20 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       '.gb-path-reveal-btn[data-state="ok"]{opacity:1;color:#1ea362;border-color:rgba(30,163,98,.48);background:rgba(30,163,98,.14);}' +
       '.gb-path-reveal-btn[data-state="error"]{opacity:1;color:#d93829;border-color:rgba(217,56,41,.48);background:rgba(217,56,41,.14);}' +
       '.gb-path-reveal-toast{position:fixed;z-index:2147483645;max-width:340px;padding:6px 10px;border-radius:8px;font-size:12px;line-height:1.4;font-family:system-ui,-apple-system,sans-serif;color:#fff;background:rgba(20,24,33,.92);border:1px solid rgba(255,255,255,.14);box-shadow:0 8px 24px rgba(0,0,0,.28);pointer-events:none;}' +
-      '.gb-path-reveal-toast[data-tone="error"]{background:rgba(166,34,26,.95);border-color:rgba(255,180,170,.3);}';
+      '.gb-path-reveal-toast[data-tone="error"]{background:rgba(166,34,26,.95);border-color:rgba(255,180,170,.3);}' +
+      '.gb-file-cards{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:8px 0 2px;padding:0;font-family:"Google Sans","Inter","Noto Sans CJK SC",system-ui,-apple-system,sans-serif;}' +
+      '.gb-file-card-btn{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:2px 7px 2px 5px;border-radius:6px;border:none;background:transparent;color:#1a73e8;font:500 13.5px/1.45 "Google Sans","Inter","Noto Sans CJK SC",system-ui,-apple-system,sans-serif;cursor:pointer;transition:background-color .14s ease,color .14s ease,opacity .14s ease;}' +
+      'body.dark-theme .gb-file-card-btn{color:#7cacf8;}' +
+      '@media (prefers-color-scheme:dark){.gb-file-card-btn{color:#7cacf8;}}' +
+      '.gb-file-card-btn:hover{background:rgba(26,115,232,.10);}' +
+      'body.dark-theme .gb-file-card-btn:hover{background:rgba(124,172,248,.13);}' +
+      '@media (prefers-color-scheme:dark){.gb-file-card-btn:hover{background:rgba(124,172,248,.13);}}' +
+      '.gb-file-card-btn:hover .gb-file-card-label{text-decoration:underline;text-underline-offset:2px;}' +
+      '.gb-file-card-btn[data-state="busy"]{opacity:.55;cursor:wait;}' +
+      '.gb-file-card-btn[data-state="ok"]{color:#1ea362 !important;}' +
+      '.gb-file-card-btn[data-state="error"]{color:#d93829 !important;}' +
+      '.gb-file-card-icon{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex:0 0 auto;}' +
+      '.gb-file-card-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:300px;}';
     (document.head || document.documentElement).append(hijackStyle);
   }
 
@@ -10048,8 +10185,18 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   let pathRevealToastEl = null;
   let pathRevealToastTimer = null;
 
+  function canUseFileCards() {
+    const dash = state.dashboard;
+    return (
+      dash?.capabilities?.fileCards === true &&
+      typeof transport.resolveFileCard === "function" &&
+      typeof transport.revealFileCard === "function"
+    );
+  }
+
   function canRevealPath() {
     const dash = state.dashboard;
+    if (dash?.capabilities?.fileCards === true) return false;
     return Boolean(dash?.capabilities?.pathReveal) && typeof transport.revealPath === "function";
   }
 
@@ -10142,6 +10289,193 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       }
     });
     return btn;
+  }
+
+  const fileCardBlockState = new WeakMap();
+  const resolvedFileCardsCache = new Map();
+  const failedFileCardsCache = new Set();
+
+  function isReplyStillGenerating(node) {
+    const resp = node?.closest?.("model-response");
+    if (resp?.getAttribute?.("aria-busy") === "true") return true;
+    if (!isGeminiGenerating(document)) return false;
+    if (!resp) return true;
+    const allResp = document.querySelectorAll("model-response");
+    return allResp.length > 0 && allResp[allResp.length - 1] === resp;
+  }
+
+  function createFileCardButton(item, chatPath) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "gb-file-card-btn";
+    btn.setAttribute("data-gb-file-card", "1");
+    btn.setAttribute("data-gb-file-ref", item.fileRef);
+    btn.setAttribute("data-gb-chat-path", chatPath);
+    btn.setAttribute("data-state", "idle");
+    const defaultTitle = tr("overlay.revealPathTitle", { path: item.path || item.label });
+    btn.setAttribute("title", defaultTitle);
+    btn.setAttribute("aria-label", defaultTitle);
+    const iconWrap = document.createElement("span");
+    iconWrap.className = "gb-file-card-icon";
+    iconWrap.append(setiFileIcon(item.label, item.kind, 16));
+    const labelSpan = document.createElement("span");
+    labelSpan.className = "gb-file-card-label";
+    labelSpan.textContent = item.label;
+    btn.append(iconWrap, labelSpan);
+
+    let resetTimer = null;
+    btn.addEventListener("click", async (event) => {
+      if (transport.mode === "extension" && event && event.isTrusted !== true) {
+        return;
+      }
+      event?.preventDefault?.();
+      event?.stopPropagation?.();
+      if (btn.getAttribute("data-state") === "busy") return;
+      if (!canUseFileCards()) return;
+      if ((location.pathname || "/") !== chatPath) return;
+      clearTimeout(resetTimer);
+      btn.setAttribute("data-state", "busy");
+      try {
+        await transport.revealFileCard(item.fileRef, chatPath);
+        btn.setAttribute("data-state", "ok");
+        iconWrap.replaceChildren(svgIcon("check", 14));
+        btn.setAttribute("title", tr("overlay.revealPathDone", { path: item.path || item.label }));
+        resetTimer = setTimeout(() => {
+          btn.setAttribute("data-state", "idle");
+          iconWrap.replaceChildren(setiFileIcon(item.label, item.kind, 16));
+          btn.setAttribute("title", defaultTitle);
+        }, 1500);
+      } catch (err) {
+        const msg = err?.message || tr("overlay.revealPathFailed");
+        btn.setAttribute("data-state", "error");
+        iconWrap.replaceChildren(svgIcon("alert", 14));
+        btn.setAttribute("title", msg);
+        showPathRevealToast(btn, msg, "error");
+        resetTimer = setTimeout(() => {
+          btn.setAttribute("data-state", "idle");
+          iconWrap.replaceChildren(setiFileIcon(item.label, item.kind, 16));
+          btn.setAttribute("title", defaultTitle);
+        }, 2800);
+      }
+    });
+    return btn;
+  }
+
+  function applyResolvedFileCards(blockHost, preEl, resolvedItems, chatPath, rawText) {
+    if (!blockHost?.parentElement) return;
+    const prevSibling = blockHost.previousSibling;
+    const hasCards =
+      prevSibling &&
+      prevSibling.nodeType === 1 &&
+      prevSibling.getAttribute?.("data-gb-file-cards") === "1" &&
+      prevSibling.getAttribute?.("data-gb-chat-path") === chatPath;
+    if (!hasCards) {
+      const cardsEl = document.createElement("div");
+      cardsEl.className = "gb-file-cards";
+      cardsEl.setAttribute("data-gb-file-cards", "1");
+      cardsEl.setAttribute("data-gb-chat-path", chatPath);
+      for (const item of resolvedItems) {
+        cardsEl.append(createFileCardButton(item, chatPath));
+      }
+      blockHost.parentElement.insertBefore(cardsEl, blockHost);
+    }
+    blockHost.setAttribute("data-gb-file-cards-hidden", "1");
+    fileCardBlockState.set(preEl, { chatPath, rawText, status: "done" });
+  }
+
+  function scanFileCardBlocks({ cacheOnly = false } = {}) {
+    if (!canUseFileCards()) return;
+    const chatPath = location.pathname || "/";
+    const pres = document.querySelectorAll("pre");
+    for (const preEl of pres) {
+      if (!preEl || !preEl.parentElement) continue;
+      if (topHost.contains(preEl) || bottomHost.contains(preEl)) continue;
+      if (!isCodeInModelReply(preEl)) continue;
+      if (
+        preEl.closest?.(
+          'textarea, input, [contenteditable="true"], [contenteditable=""], [data-gb-hijacked], remy-confirmation-card, remy-confirmation-card-v2, [data-preview-consent-card]'
+        )
+      ) {
+        continue;
+      }
+      if (isReplyStillGenerating(preEl)) continue;
+
+      const codeEl = preEl.querySelector?.("code") || null;
+      const rawText = codeEl ? codeEl.textContent || "" : preEl.textContent || "";
+      const cb = preEl.closest?.("code-block");
+      const blockHost = cb && cb.querySelectorAll?.("pre")?.length === 1 ? cb : preEl;
+      if (!blockHost?.parentElement) continue;
+
+      const cacheKey = `${chatPath}\0${rawText}`;
+      const cachedItems = resolvedFileCardsCache.get(cacheKey);
+      if (cachedItems) {
+        applyResolvedFileCards(blockHost, preEl, cachedItems, chatPath, rawText);
+        continue;
+      }
+      if (cacheOnly) continue;
+      if (failedFileCardsCache.has(cacheKey)) {
+        fileCardBlockState.set(preEl, { chatPath, rawText, status: "failed" });
+        continue;
+      }
+
+      const prev = fileCardBlockState.get(preEl);
+      if (prev && prev.chatPath === chatPath && prev.rawText === rawText) {
+        continue;
+      }
+
+      const parsed = parseFileCardsBlock(rawText);
+      if (parsed === null) continue;
+      if (!parsed.valid) {
+        failedFileCardsCache.add(cacheKey);
+        fileCardBlockState.set(preEl, { chatPath, rawText, status: "failed" });
+        continue;
+      }
+
+      fileCardBlockState.set(preEl, { chatPath, rawText, status: "pending" });
+      (async () => {
+        const resolvedItems = [];
+        for (const item of parsed.files) {
+          if (destroyed || (location.pathname || "/") !== chatPath || !preEl.isConnected || !blockHost.isConnected) {
+            failedFileCardsCache.add(cacheKey);
+            fileCardBlockState.set(preEl, { chatPath, rawText, status: "failed" });
+            return;
+          }
+          let res;
+          try {
+            res = await transport.resolveFileCard(item.fileRef, chatPath);
+          } catch {
+            failedFileCardsCache.add(cacheKey);
+            fileCardBlockState.set(preEl, { chatPath, rawText, status: "failed" });
+            return;
+          }
+          if (!res || typeof res.path !== "string" || !res.path) {
+            failedFileCardsCache.add(cacheKey);
+            fileCardBlockState.set(preEl, { chatPath, rawText, status: "failed" });
+            return;
+          }
+          resolvedItems.push({
+            label: item.label,
+            fileRef: item.fileRef,
+            path: res.path,
+            kind: res.kind === "directory" ? "directory" : "file",
+          });
+        }
+        if (
+          destroyed ||
+          !canUseFileCards() ||
+          (location.pathname || "/") !== chatPath ||
+          !preEl.isConnected ||
+          !blockHost.isConnected ||
+          !blockHost.parentElement
+        ) {
+          failedFileCardsCache.add(cacheKey);
+          fileCardBlockState.set(preEl, { chatPath, rawText, status: "failed" });
+          return;
+        }
+        resolvedFileCardsCache.set(cacheKey, resolvedItems);
+        applyResolvedFileCards(blockHost, preEl, resolvedItems, chatPath, rawText);
+      })();
+    }
   }
 
   const revealScanCache = new WeakMap();
@@ -10389,6 +10723,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         }
       }
       scanRevealablePaths();
+      scanFileCardBlocks();
     }
   }
 
@@ -10502,6 +10837,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     }
     scanWebConsent();
     scanRevealablePaths();
+    scanFileCardBlocks();
     scanDomMcpActivity();
     syncConnectorActiveState(true);
     if (transport.mode === "extension" && !state.loading) {
@@ -10535,7 +10871,9 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         t instanceof Element &&
         (t.hasAttribute("data-gb-bridge-mode-btn") ||
           t.hasAttribute("data-gb-path-reveal") ||
-          t.hasAttribute("data-gb-path-toast"))
+          t.hasAttribute("data-gb-path-toast") ||
+          t.hasAttribute("data-gb-file-cards") ||
+          t.hasAttribute("data-gb-file-card"))
       ) {
         continue;
       }
@@ -10546,7 +10884,10 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           const n = addedNodes[i];
           if (
             !(n instanceof Element) ||
-            (!n.hasAttribute("data-gb-path-reveal") && !n.hasAttribute("data-gb-path-toast"))
+            (!n.hasAttribute("data-gb-path-reveal") &&
+              !n.hasAttribute("data-gb-path-toast") &&
+              !n.hasAttribute("data-gb-file-cards") &&
+              !n.hasAttribute("data-gb-file-card"))
           ) {
             allBridgeNodes = false;
             break;
@@ -10589,6 +10930,10 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     if (instantConsent) {
       scanWebConsent();
     }
+    // 已校验过的文件卡片若被框架重挂，0ms 同步恢复隐藏并重插卡片，避免发送新消息时闪回原文
+    if (resolvedFileCardsCache.size > 0 && canUseFileCards()) {
+      scanFileCardBlocks({ cacheOnly: true });
+    }
     clearTimeout(mutateTimer);
     // 流式输出文字等高频 DOM 变化时仅做防抖单次轻量检查，不再每帧触发 rAF 扫描
     mutateTimer = setTimeout(() => {
@@ -10599,6 +10944,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       syncAnchors(true);
       scanWebConsent();
       scanRevealablePaths();
+      scanFileCardBlocks();
       scanDomMcpActivity();
       syncConnectorActiveState(true);
     }, 260);
@@ -10708,7 +11054,10 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       renderAll();
     },
     rescanConsent: () => scanWebConsent(),
-    rescanPaths: () => scanRevealablePaths(),
+    rescanPaths: () => {
+      scanRevealablePaths();
+      scanFileCardBlocks();
+    },
     activateConnector: (overrideName = "") => triggerActivateConnector(overrideName),
     deactivateConnector: () => triggerDeactivateConnector(),
     destroy: destroyOverlay,

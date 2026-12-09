@@ -171,6 +171,12 @@ class ChatTicketTests(unittest.TestCase):
                         call_tool("write_file", path="b.txt", content="from-b", session_token=token_b),
                     )
                     self.assertFalse(read_a["isError"], read_a)
+                    result_a = json.loads(read_a["content"][0]["text"])
+                    (card_a,) = result_a["file_cards"]
+                    self.assertIn(card_a["fileRef"], result_a["file_card_reply"]["block"])
+                    target_a = await asyncio.to_thread(
+                        native, "fileCards.resolve", fileRef=card_a["fileRef"], chatPath="/app/A")
+                    self.assertEqual(target_a, {"path": str(project / "readme.txt"), "kind": "file"})
                     self.assertTrue(write_a["isError"])
                     self.assertIn("仅只读", write_a["content"][0]["text"])
                     self.assertFalse((project / "a.txt").exists())

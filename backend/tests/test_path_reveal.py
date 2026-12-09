@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 
 from gemini_bridge import native_host, path_reveal
 from gemini_bridge.control_store import Store
+from gemini_bridge.file_cards import FileCards
 from gemini_bridge.project_registry import Projects
 from gemini_bridge.settings import write_json
 from gemini_bridge.workspace_admin import WorkspaceAdmin
@@ -36,7 +37,8 @@ class RevealTests(unittest.IsolatedAsyncioTestCase):
         projects = Projects(registry, self.root, self.state)
         store = Store(self.state / "control.sqlite3")
         store.register_catalog("fixture", config, {})
-        self.admin = WorkspaceAdmin(projects, store, "fixture", registry, write_json)
+        self.cards = FileCards(store, "fixture")
+        self.admin = WorkspaceAdmin(projects, store, "fixture", registry, write_json, file_cards=self.cards)
         await self.enterAsyncContext(self.admin.listen())
 
     async def frame(self, op, **kwargs):
@@ -73,6 +75,39 @@ class RevealTests(unittest.IsolatedAsyncioTestCase):
             self.admin.account_access = lambda: True
             self.assertTrue((await self.frame("path.reveal",path=str(self.outside)))["ok"])
             self.assertEqual((await self.frame("path.reveal",path=str(self.state)))["error"]["code"], "invalid_path")
+
+    async def test_file_cards_require_tool_reference_and_matching_chat(self):
+        chat = {"path": "/app/test-chat"}
+        sibling = self.workspace / "wrong.txt"
+        sibling.touch()
+        output = {"results": [{"ok": True, "path": str(self.file)}, {"ok": False, "path": str(sibling)}]}
+        self.cards.publish("read_project_files", output, chat)
+        (card,) = output["file_cards"]
+        self.assertEqual(card["path"], str(self.file))
+        opening, version, payload, closing = output["file_card_reply"]["block"].splitlines()
+        self.assertEqual((opening, version, closing), ("```text", "GB_FILES_V1", "```"))
+        self.assertEqual(json.loads(payload), {"files": [{"label": self.file.name, "fileRef": card["fileRef"]}]})
+
+        async def frame(op, ref=card["fileRef"], path=chat["path"]):
+            return await self.frame(op, fileRef=ref, chatPath=path)
+
+        with patch.object(native_host, "desktop_available", return_value=True), patch.object(
+                native_host, "show_target", side_effect=lambda target, **_: dict(target, revealed=True)) as show:
+            self.assertTrue((await self.frame("dashboard.get"))["data"]["capabilities"]["fileCards"])
+            self.assertEqual((await frame("fileCards.resolve"))["data"], {"path": str(self.file), "kind": "file"})
+            for ref, path in [(card["fileRef"], "/app/other"), ("gbf_" + "0" * 32, chat["path"]),
+                              (str(sibling), chat["path"])]:
+                self.assertEqual((await frame("fileCards.resolve", ref, path))["error"]["code"], "not_found")
+            show.assert_not_called()
+            self.assertTrue((await frame("fileCards.reveal"))["data"]["revealed"])
+            show.assert_called_once()
+            self.file.unlink()
+            if os.name != "nt":
+                self.file.symlink_to(sibling)
+                self.assertEqual((await frame("fileCards.reveal"))["error"]["code"], "invalid_path")
+                self.file.unlink()
+            self.assertEqual((await frame("fileCards.reveal"))["error"]["code"], "not_found")
+            show.assert_called_once()
 
     async def test_native_workspace_and_reveal_errors_follow_language_changes(self):
         cases = [

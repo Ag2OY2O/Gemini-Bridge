@@ -13,6 +13,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import PlainTextResponse
 
+from .file_cards import FILE_CARD_INSTRUCTIONS, FileCards
 from .workspace_admin import WorkspaceAdmin
 from .settings import write_json
 from .command_runtime import register_commands
@@ -58,9 +59,10 @@ def server_instructions(platform: str | None = None) -> str:
         "If a call returns `status=\"pending\"`, ask the user to confirm in the local Gemini Bridge approval card. "
         "After the user confirms, check `approval_status` with the returned request ID. "
         f"{windows_hint}"
-        "When referencing, editing, or creating local files or directories in your reply, include their full local path "
+        "Outside the Gemini web chat, when referencing, editing, or creating local files or directories, include their full local path "
         "in inline backticks (例如 `/path/to/file` 或 `D:\\path\\to\\file`) rather than `file://` links so the user can "
         "reveal them in their file manager with one click.\n\n"
+        f"{FILE_CARD_INSTRUCTIONS}\n\n"
         "仅在执行用户当前任务需要时调用本机工具。不要为了等待用户插话、维持会话或监视状态而建立长时间等待，"
         "也不要周期性轮询工具。任务完成后停止调用；用户提出新需求时再继续工作。"
         "用户插话先保存在本机，等下一次正常调用工具时随结果返回。\n\n"
@@ -177,6 +179,7 @@ def build_app(
     permissions = Permissions(
         mcp, projects, auth, state / "control.sqlite3", extensions, approval_wait=approval_wait
     )
+    permissions.file_cards = FileCards(permissions.store, origin)
     if power:
         if not sys.platform.startswith("linux"):
             raise ValueError("Power control requires Linux logind.")
@@ -206,7 +209,8 @@ def build_app(
     permissions.attach(app)
     original_lifespan = app.router.lifespan_context
 
-    admin = WorkspaceAdmin(projects, permissions.store, origin, state / "projects.json", write_json)
+    admin = WorkspaceAdmin(projects, permissions.store, origin, state / "projects.json", write_json,
+                           file_cards=permissions.file_cards)
 
     async def cleanup():
         while True:
